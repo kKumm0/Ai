@@ -374,7 +374,7 @@ def start_telegram_bot():
                             def push_status():
                                 if sess["ctrl"]["paused"] or state["done"]: return
                                 el_i = int(time.monotonic() - t_start)
-                                rem = max(5, state["rem"])
+                                rem = max(0, state["rem"])
                                 txt = f"{state['head']}\n⏱ Прошло: {el_i // 60} мин {el_i % 60} сек | ⏳ Осталось: ~{rem // 60} мин {rem % 60} сек\n\n<i>{html.escape(state['det'])}</i>"
                                 if txt == state["last_text"]: return
                                 state["last_text"] = txt
@@ -387,7 +387,7 @@ def start_telegram_bot():
                             def ticker():
                                 while not state["done"] and not sess["ctrl"]["abort"]:
                                     time.sleep(1.1)
-                                    if state["rem"] > 2: state["rem"] -= 1
+                                    state["rem"] = (state["rem"] - 1) if state["rem"] > 2 else (0 if state.get("finalizing") else state["rem"] + 15)
                                     push_status()
 
                             threading.Thread(target=ticker, daemon=True).start()
