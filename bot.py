@@ -26,7 +26,7 @@ def make_script(topic):
         "[{\"time\": \"Через 10 минут\", \"bg\": \"meteor\", \"speaker\": \"Егор\", \"text\": \"Реплика на русском (1-2 предложения)\"}]"
     )
     prompt = urllib.parse.quote(sys_p + "\n\nЗапрос пользователя: " + topic)
-    r = requests.get(f"https://pollinations.ai{prompt}?model=openai", timeout=60)
+    r = requests.get(f"https://text.pollinations.ai/{prompt}?model=openai", timeout=60)
     r.raise_for_status()
     raw = r.text.strip()
     return json.loads(raw[raw.find("["):raw.rfind("]")+1])
