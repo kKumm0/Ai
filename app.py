@@ -376,8 +376,8 @@ def start_telegram_bot():
 
                             def ticker():
                                 while not state["done"] and not sess["ctrl"]["abort"]:
-                                    time.sleep(4.0)
-                                    if state["rem"] > 6: state["rem"] -= 4
+                                    time.sleep(1.1)
+                                    if state["rem"] > 2: state["rem"] -= 1
                                     push_status()
 
                             threading.Thread(target=ticker, daemon=True).start()
