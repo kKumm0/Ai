@@ -32,7 +32,7 @@ def is_female_name(name, gender_hint=""):
 def ask_free_ai(prompt_text, c1, c2, prev_scenes=None, is_edit=False):
     sys_p = (
         "Ты профессиональный режиссёр 2D-мультфильмов (Shorts/TikTok). Пойми запрос пользователя на 100% (рецепт, ситуация, праздник, история, лайфхаки) "
-        f"и создай мини-ролик из 4 динамичных сцен с героями '{c1}' и '{c2}'. "
+        f"и создай полноценный, логически завершённый 2D-ролик (столько сцен, сколько нужно — обычно 6–9 сцен, или строго по всем таймингам пользователя), чтобы в нём ПОЛНОСТЬЮ поместились вся тема, сюжет, развитие событий и понятный финал, с героями '{c1}' и '{c2}'. "
         "ЗАПРЕЩЕНО произносить вслух слова 'Тема:', 'Сюжет:', 'Сделай анимацию'. Пиши живую речь героев! "
         "Чтобы в каждой сцене была НАСТОЯЩАЯ АНИМАЦИЯ ДЕЙСТВИЯ (а не статичная картинка), для КАЖДОЙ сцены опиши 3 последовательные фазы движения на английском языке ('frame1', 'frame2', 'frame3') в едином стиле 2D-мультфильма! "
         "Верни СТРОГО JSON-массив без markdown: "
@@ -231,6 +231,7 @@ def render_video_pipeline(topic_text, uid, prev_scenes=None, is_edit=False, prog
             hud_clip = ImageClip(hud_p).set_duration(dur)
             scene_clip = CompositeVideoClip([anim_bg, hud_clip], size=(W, H)).set_duration(dur).set_audio(ac)
             clips.append(scene_clip)
+            import gc; gc.collect()
 
         concatenate_videoclips(clips, method="compose").write_videofile(out, fps=24, codec="libx264", audio_codec="aac", logger=None)
         return out, scenes
@@ -285,8 +286,13 @@ def start_telegram_bot():
                             video_file, new_scenes = render_video_pipeline(prompt_text, cid, sess["scenes"], is_edit, on_step)
                             sess["scenes"] = new_scenes
                             bot.edit_message_text("📤 Сборка 24 FPS завершена! Отправляю видео...", cid, st_msg.message_id)
-                            with open(video_file, "rb") as v:
-                                bot.send_video(cid, v, caption="✅ Готово!\n\nХочешь создать ещё одно видео (напиши новую тему, рецепт или ситуацию) или что-то изменить в этом (напиши «Измени...» или «Исправь...»)?")
+                            for attempt in range(3):
+                                try:
+                                    with open(video_file, "rb") as v:
+                                        bot.send_video(cid, v, timeout=120, caption="✅ Готово! (Сделано в облаке — можно было смело закрывать Telegram)\n\nСоздать ещё одно видео (напиши новую тему, рецепт или ситуацию) или что-то изменить в этом (напиши «Измени...» или «Исправь...»)?")
+                                    break
+                                except Exception:
+                                    time.sleep(4)
                             bot.delete_message(cid, st_msg.message_id)
                         except Exception as e:
                             bot.edit_message_text(f"❌ Ошибка: {e}", cid, st_msg.message_id)
