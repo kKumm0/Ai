@@ -31,28 +31,17 @@ def is_female_name(name, gender_hint=""):
 
 def ask_free_ai(prompt_text, c1, c2, prev_scenes=None, is_edit=False):
     sys_p = (
-        "Ты профессиональный режиссёр 2D-мультфильмов (Shorts/TikTok). Пойми запрос пользователя на 100% (рецепт, ситуация, праздник, история, лайфхаки) "
-        f"и создай полноценный, логически завершённый 2D-ролик (столько сцен, сколько нужно — обычно 6–9 сцен, или строго по всем таймингам пользователя), чтобы в нём ПОЛНОСТЬЮ поместились вся тема, сюжет, развитие событий и понятный финал, с героями '{c1}' и '{c2}'. "
-        "ЗАПРЕЩЕНО произносить вслух слова 'Тема:', 'Сюжет:', 'Сделай анимацию'. Пиши живую речь героев! "
-        "Чтобы в каждой сцене была НАСТОЯЩАЯ АНИМАЦИЯ ДЕЙСТВИЯ (а не статичная картинка), для КАЖДОЙ сцены опиши 3 последовательные фазы движения на английском языке ('frame1', 'frame2', 'frame3') в едином стиле 2D-мультфильма! "
+        "Ты сценарист 2D-мультфильмов. Пойми запрос пользователя на 100% и создай ролик из 5 сцен с героями "
+        f"'{c1}' и '{c2}'. Запрещено говорить слова 'Тема:', 'Сюжет:'. "
         "Верни СТРОГО JSON-массив без markdown: "
-        "[{"
-        f"'time': 'Этап 1', 'speaker': '{c1}', 'gender': 'boy|girl', "
-        "'voice_style': 'narrator|deep_boy|active_boy|girl', "
-        "'text': 'Живая реплика 1-2 предложения на русском', "
-        "'char_desc': 'consistent 2D character design description in english (hair, clothes, colors)', "
-        "'bg_desc': 'consistent detailed 2D cartoon background description in english', "
-        "'frame1': 'character pose and action phase 1 in english', "
-        "'frame2': 'character pose and action phase 2 (mid-motion) in english', "
-        "'frame3': 'character pose and action phase 3 (completion/reaction) in english'"
-        "}]"
+        "[{'time':'Сцена 1','speaker':'" + c1 + "','gender':'boy|girl','voice_style':'active_boy|girl|narrator',"
+        "'text':'Живая реплика 1-2 предложения на русском','char_desc':'consistent 2d cartoon characters in english',"
+        "'bg_desc':'detailed 2d background in english','frame1':'pose 1 in english','frame2':'pose 2 in english','frame3':'pose 3 in english'}]"
     )
-    user_msg = f"Прошлый сценарий: {json.dumps(prev_scenes, ensure_ascii=False)}\n\nПравка: {prompt_text}" if (is_edit and prev_scenes) else prompt_text
-
-    endpoints = ["https://" + "api.llm7.io/v1/chat/completions", "https://" + "text.pollinations.ai/openai"]
-    for ep in endpoints:
+    user_msg = f"Прошлый сценарий: {json.dumps(prev_scenes, ensure_ascii=False)}\nПравка: {prompt_text}" if (is_edit and prev_scenes) else prompt_text
+    for ep in ["https://" + "api.llm7.io/v1/chat/completions", "https://" + "text.pollinations.ai/openai"]:
         try:
-            r = requests.post(ep, json={"model": "gpt-4o-mini", "temperature": 0.75, "messages": [{"role": "system", "content": sys_p}, {"role": "user", "content": user_msg}]}, timeout=40)
+            r = requests.post(ep, json={"model": "gpt-4o-mini", "temperature": 0.75, "messages": [{"role": "system", "content": sys_p}, {"role": "user", "content": user_msg}]}, timeout=12)
             if r.status_code == 200:
                 raw = r.json()["choices"][0]["message"]["content"].strip()
                 data = json.loads(raw[raw.find("["):raw.rfind("]")+1])
@@ -65,14 +54,33 @@ def build_script(topic_text, prev_scenes=None, is_edit=False):
     c1, c2 = extract_characters(topic_text)
     ai_res = ask_free_ai(topic_text, c1, c2, prev_scenes, is_edit)
     if ai_res: return ai_res, c1, c2
-    clean = re.sub(r"(?:сделай\s+2[дd]\s+анимаци[юя]|сделай\s+видео|тема\s*:|сюжет\s*:|персонажи\s*:)", " ", topic_text, flags=re.I).strip()
+    t = topic_text.lower()
+    if any(w in t for w in ("космос", "ракет", "лун", "планет", "звезд")):
+        return [
+            {"time": "Старт с Земли", "speaker": c1, "voice_style": "active_boy", "text": f"{c2}, обратный отсчёт пошёл! Три, два, один — наша ракета взлетает в космос!",
+             "char_desc": "two 2d cartoon astronauts in spacesuits", "bg_desc": "2d cartoon launchpad on Earth with bright sky",
+             "frame1": "inside rocket cockpit pressing launch button", "frame2": "rocket blasting off with bright fire and smoke", "frame3": "rocket soaring high into the blue sky"},
+            {"time": "Открытый космос", "speaker": c2, "voice_style": "girl", "text": f"Посмотри в иллюминатор, {c1}! Земля осталась позади, а вокруг сияют тысячи звёзд!",
+             "char_desc": "two 2d cartoon astronauts in spacesuits", "bg_desc": "deep outer space with glowing stars and Earth in distance",
+             "frame1": "looking out rocket window in amazement", "frame2": "rocket flying smoothly past bright stars", "frame3": "floating in zero gravity smiling"},
+            {"time": "Подлёт к Луне", "speaker": c1, "voice_style": "active_boy", "text": f"Вижу Луну прямо по курсу! Включаю тормозные двигатели, готовимся к мягкой посадке!",
+             "char_desc": "two 2d cartoon astronauts in spacesuits", "bg_desc": "large cratered Moon surface approaching in 2d cartoon style",
+             "frame1": "steering rocket controls towards the Moon", "frame2": "rocket descending slowly toward lunar craters", "frame3": "landing legs touching down on Moon surface"},
+            {"time": "На Луне", "speaker": c2, "voice_style": "girl", "text": f"Ура, мы прилунились! Делаем первый шаг по Луне — это невероятное приключение!",
+             "char_desc": "two 2d cartoon astronauts in spacesuits", "bg_desc": "2d cartoon Moon surface with starry black sky and Earth visible",
+             "frame1": "opening rocket hatch on the Moon", "frame2": "jumping happily in low lunar gravity", "frame3": "planting a flag and waving at Earth"}
+        ], c1, c2
+    clean = re.sub(r"(?:сделай\s+2[дd]\s+анимаци[юя]|сделай\s+видео|тема\s*:|сюжет\s*:)", " ", topic_text, flags=re.I).strip()
     return [
-        {"time": "Сцена 1", "speaker": c1, "voice_style": "active_boy", "text": f"{c2}, смотри, с чего всё начинается! Пора действовать!",
-         "char_desc": "two expressive 2d cartoon kids, boy in blue hoodie, girl in pink sweater", "bg_desc": "vibrant detailed 2d cartoon room",
-         "frame1": "standing and pointing excitedly", "frame2": "stepping forward with wide smile", "frame3": "gesturing with both hands"},
-        {"time": "Сцена 2", "speaker": c2, "voice_style": "girl", "text": f"Я уже в деле! Смотри, как быстро всё получается!",
-         "char_desc": "two expressive 2d cartoon kids, boy in blue hoodie, girl in pink sweater", "bg_desc": "vibrant detailed 2d cartoon room",
-         "frame1": "preparing hands for action", "frame2": "actively doing the task in motion", "frame3": "jumping happily with results"}
+        {"time": "Начало", "speaker": c1, "voice_style": "active_boy", "text": f"{c2}, посмотри, что начинается! {clean[:60]}!",
+         "char_desc": "two expressive 2d cartoon characters", "bg_desc": "vibrant detailed 2d cartoon scene",
+         "frame1": "standing excited and pointing", "frame2": "stepping forward into action", "frame3": "smiling ready to start"},
+        {"time": "Развитие", "speaker": c2, "voice_style": "girl", "text": f"Не отставай! Всё развивается прямо на наших глазах!",
+         "char_desc": "two expressive 2d cartoon characters", "bg_desc": "vibrant detailed 2d cartoon scene",
+         "frame1": "running into the scene", "frame2": "actively doing the main action", "frame3": "surprised by what happens"},
+        {"time": "Финал", "speaker": c1, "voice_style": "active_boy", "text": f"Отлично справились, {c2}! Это было потрясающе!",
+         "char_desc": "two expressive 2d cartoon characters", "bg_desc": "vibrant detailed 2d cartoon scene",
+         "frame1": "completing the task", "frame2": "celebrating together", "frame3": "happy waving finale"}
     ], c1, c2
 
 @st.cache_resource
@@ -252,184 +260,6 @@ def start_telegram_bot():
 
                 @bot.message_handler(commands=["start"])
                 def start_cmd(m):
-                    bot.reply_to(m, "Привет! Напиши любую тему, рецепт, ситуацию или сюжет — я нарисую покадровую 2D-анимацию действий и озвучу живыми голосами!")
-
-                @bot.message_handler(content_types=["text", "video", "photo", "document"])
-                def handle_any(m):
-                    cid = m.chat.id
-                    sess = sessions.setdefault(cid, {"scenes": None})
-                    prompt_text = (m.caption or m.text or "").strip()
-                    if not prompt_text:
-                        bot.reply_to(m, "Напиши текстом тему, рецепт, ситуацию или сюжет!")
-                        return
-                    low = prompt_text.lower()
-                    has_new = any(w in low for w in ("тема:", "тема ", "сюжет:", "сюжет ", "рецепт", "ситуац", "персонажи", "герои", "сделай 2д", "сделай видео", "сделай анимац"))
-                    has_edit = any(w in low for w in ("измени", "измини", "исправь", "испарвь", "поменяй", "переделай", "добавь", "убери"))
-                    is_edit = bool(sess["scenes"]) and (has_edit or not has_new)
-
-                    mode_txt = "✏️ Переделываю анимацию по твоим правкам..." if is_edit else "🤔 Пишу сценарий и раскадровку движений..."
-                    st_msg = bot.reply_to(m, f"{mode_txt}\n⏳ Примерное время создания: ~2.5–3.5 мин (рисую по 3 фазы движения на каждую сцену в высоком качестве)")
-
-                    if GEN_LOCK.locked():
-                        bot.edit_message_text(f"{mode_txt}\n⏳ Вы в очереди, старт через ~40 сек...", cid, st_msg.message_id)
-
-                    with GEN_LOCK:
-                        video_file = None
-                        t_start = time.time()
-                        try:
-                            def on_step(cur, tot, t_lbl):
-                                elapsed = time.time() - t_start
-                                avg_s = (elapsed / (cur - 1)) if cur > 1 else 28.0
-                                rem = int((tot - cur + 1) * avg_s + 15)
-                                try: bot.edit_message_text(f"🎨 Анимирую сцену {cur} из {tot} ({t_lbl} — 3 фазы движения)...\n⏳ Осталось примерно {rem // 60} мин {rem % 60} сек.", cid, st_msg.message_id)
-                                except Exception: pass
-                            video_file, new_scenes = render_video_pipeline(prompt_text, cid, sess["scenes"], is_edit, on_step)
-                            sess["scenes"] = new_scenes
-                            bot.edit_message_text("📤 Сборка 24 FPS завершена! Отправляю видео...", cid, st_msg.message_id)
-                            for attempt in range(3):
-                                try:
-                                    with open(video_file, "rb") as v:
-                                        bot.send_video(cid, v, timeout=120, caption="✅ Готово! (Сделано в облаке — можно было смело закрывать Telegram)\n\nСоздать ещё одно видео (напиши новую тему, рецепт или ситуацию) или что-то изменить в этом (напиши «Измени...» или «Исправь...»)?")
-                                    break
-                                except Exception:
-                                    time.sleep(4)
-                            bot.delete_message(cid, st_msg.message_id)
-                        except Exception as e:
-                            bot.edit_message_text(f"❌ Ошибка: {e}", cid, st_msg.message_id)
-                        finally:
-                            if video_file and os.path.exists(video_file): os.remove(video_file)
-
-                bot.polling(none_stop=True, timeout=30)
-            except Exception:
-                time.sleep(3)
-
-    threading.Thread(target=_run_poll, daemon=True).start()
-    return True
-
-start_telegram_bot()
-st.info("Бот @VideoAI_free работает 24/7 в Telegram.")
-import html
-
-SPEED_FILE = "speed_stats.json"
-
-def get_avg_step_time():
-    if os.path.exists(SPEED_FILE):
-        try: return float(json.load(open(SPEED_FILE)).get("sec_per_step", 12.0))
-        except Exception: pass
-    return 12.0
-
-def save_avg_step_time(val):
-    try: json.dump({"sec_per_step": round(val, 2)}, open(SPEED_FILE, "w"))
-    except Exception: pass
-
-def is_meaningful_request(text):
-    clean = re.sub(r"[^а-яёa-z0-9\s]", " ", text.lower()).strip()
-    words = [w for w in clean.split() if len(w) >= 2]
-    if len(words) < 2:
-        return False
-    vowels = set("аеёиоуыэюяaeiouy")
-    valid_words = 0
-    for w in words:
-        if any(ch in vowels for ch in w) and not re.search(r"(.)\1{3,}", w):
-            if not re.search(r"[бвгджзйклмнпрстфхцчшщ]{5,}", w):
-                valid_words += 1
-    return valid_words >= 2
-
-def wait_if_paused(ctrl_dict):
-    while ctrl_dict.get("paused", False) and not ctrl_dict.get("abort", False):
-        time.sleep(0.5)
-    if ctrl_dict.get("abort", False):
-        raise RuntimeError("ABORTED_BY_NEW_TASK")
-
-def render_video_pipeline(topic_text, uid, prev_scenes=None, is_edit=False, progress_cb=None, ctrl_dict=None):
-    if ctrl_dict is None: ctrl_dict = {"paused": False, "abort": False}
-    files, clips = [], []
-    out = f"video_{uid}.mp4"
-    W, H = 720, 1280
-    base_seed = random.randint(1000, 900000)
-    try:
-        wait_if_paused(ctrl_dict)
-        if progress_cb: progress_cb(0, 1, 0, 1, "Сценарий", "Анализирую тему, сюжет и распределяю роли героев...")
-        scenes, c1, c2 = build_script(topic_text, prev_scenes, is_edit)
-        tot = len(scenes)
-        total_micro = tot * 4 + 1
-        done_micro = 0
-
-        for i, sc in enumerate(scenes, 1):
-            wait_if_paused(ctrl_dict)
-            t_lbl = sc.get("time", f"Сцена {i}")
-            hud_p, au = f"hud_{uid}_{i}.png", f"a_{uid}_{i}.mp3"
-            files += [hud_p, au]
-            spk = sc.get("speaker", c1)
-            v_style = sc.get("voice_style", "active_boy")
-            is_girl = is_female_name(spk, sc.get("gender", "")) or (v_style == "girl")
-
-            create_hud_overlay(hud_p, t_lbl, spk, sc["text"], is_girl)
-            if progress_cb: progress_cb(i, tot, done_micro, total_micro, t_lbl, f"Озвучиваю персонажа {spk}: «{sc['text'][:40]}...»")
-            make_reference_voice(sc["text"], v_style, is_girl, au)
-            done_micro += 1
-            ac = AudioFileClip(au)
-            dur = ac.duration + 0.25
-
-            poses = [sc.get("frame1", "starting action"), sc.get("frame2", "mid action"), sc.get("frame3", "finishing action")]
-            act_names = [
-                "Отрисовываю фон, декорации и стартовую позу героев",
-                "Дорисовываю основное движение, жесты и эмоции в кадре",
-                "Прорисовываю финальную фазу движения и детали окружения"
-            ]
-            frame_paths = []
-            tags_ctx = f"{topic_text} {sc.get('char_desc', '')} {sc.get('bg_desc', '')}"
-
-            for f_idx, pose in enumerate(poses):
-                wait_if_paused(ctrl_dict)
-                fp = f"act_{uid}_{i}_{f_idx}.png"
-                files.append(fp)
-                if progress_cb:
-                    progress_cb(i, tot, done_micro, total_micro, t_lbl, f"{act_names[f_idx]} ({f_idx+1}/3 фазы)...")
-                ok, from_sketch = find_or_save_sketch(tags_ctx, pose, base_seed + i, fp)
-                done_micro += 1
-                if from_sketch and progress_cb:
-                    progress_cb(i, tot, done_micro, total_micro, t_lbl, f"Взял подходящую заготовку из зарисовок и адаптирую ({f_idx+1}/3 фазы)...")
-                if not ok:
-                    if frame_paths: Image.open(frame_paths[-1]).save(fp)
-                    else: Image.new("RGB", (W, H), (45, 75, 130)).save(fp)
-                frame_paths.append(fp)
-
-            wait_if_paused(ctrl_dict)
-            if progress_cb: progress_cb(i, tot, done_micro, total_micro, t_lbl, f"Анимирую переходы между 3 фазами и свожу звук сцены {i}...")
-            part_dur = dur / 3.0
-            cf = min(0.22, part_dur * 0.3)
-            c_f1 = ImageClip(frame_paths[0]).set_duration(part_dur + cf)
-            c_f2 = ImageClip(frame_paths[1]).set_duration(part_dur + cf).crossfadein(cf)
-            c_f3 = ImageClip(frame_paths[2]).set_duration(part_dur + cf).crossfadein(cf)
-            anim_bg = concatenate_videoclips([c_f1, c_f2, c_f3], padding=-cf, method="compose").set_duration(dur)
-
-            hud_clip = ImageClip(hud_p).set_duration(dur)
-            scene_clip = CompositeVideoClip([anim_bg, hud_clip], size=(W, H)).set_duration(dur).set_audio(ac)
-            clips.append(scene_clip)
-            import gc; gc.collect()
-
-        wait_if_paused(ctrl_dict)
-        if progress_cb: progress_cb(tot, tot, done_micro, total_micro, "Финал", "Выполняю финальный рендер всего мультфильма в 24 FPS...")
-        concatenate_videoclips(clips, method="compose").write_videofile(out, fps=24, codec="libx264", audio_codec="aac", logger=None)
-        return out, scenes, total_micro
-    finally:
-        for c in clips:
-            try: c.close()
-            except: pass
-        for f in files:
-            if os.path.exists(f): os.remove(f)
-
-@st.cache_resource
-def start_telegram_bot():
-    def _run_poll():
-        while True:
-            try:
-                bot = telebot.TeleBot(TG_TOKEN)
-                sessions = {}
-
-                @bot.message_handler(commands=["start"])
-                def start_cmd(m):
                     bot.reply_to(m, "Привет! Напиши тему, рецепт, ситуацию или сюжет — сделаю 2D-мультфильм! Во время работы можешь написать «Стоп» или «Продолжи».")
 
                 @bot.message_handler(content_types=["text", "video", "photo", "document"])
@@ -449,6 +279,8 @@ def start_telegram_bot():
                             except Exception: pass
                             try: bot.delete_message(cid, m.message_id)
                             except Exception: pass
+                        else:
+                            bot.reply_to(m, "Сейчас ничего не создаётся.")
                         return
 
                     if any(w in low for w in ("продолжи", "продолжай", "возобнови", "дальше")) and len(low.split()) <= 4:
@@ -458,9 +290,11 @@ def start_telegram_bot():
                             except Exception: pass
                             try: bot.delete_message(cid, m.message_id)
                             except Exception: pass
+                        else:
+                            bot.reply_to(m, "Нет приостановленного проекта. Напиши новую тему!")
                         return
 
-                    has_new = any(w in low for w in ("тема:", "тема ", "сюжет:", "сюжет ", "рецепт", "ситуац", "персонажи", "герои", "сделай 2д", "сделай видео", "сделай анимац"))
+                    has_new = any(w in low for w in ("тема:", "тема ", "сюжет:", "сюжет ", "рецепт", "ситуац", "персонажи", "герои", "сделай 2д", "сделай видео", "сделай анимац")) and len(low.split()) >= 3
                     has_edit = any(w in low for w in ("измени", "измини", "исправь", "испарвь", "поменяй", "переделай", "добавь", "убери"))
                     is_edit = bool(sess["scenes"]) and (has_edit or not has_new)
 
@@ -477,9 +311,9 @@ def start_telegram_bot():
                     sess["working"] = True
 
                     base_step = get_avg_step_time()
-                    init_sec = int(25 * base_step)
+                    init_sec = int(20 * base_step)
                     mode_txt = "✏️ Переделываю ролик по твоим правкам..." if is_edit else "🤔 Пишу сценарий и проверяю свои зарисовки..."
-                    st_msg = bot.reply_to(m, f"{mode_txt}\n⏳ Ориентировочное время: ~{init_sec // 60} мин {init_sec % 60} сек (уточню после 1-го кадра).\n\n<i>Анализирую запрос и подбираю персонажей...</i>", parse_mode="HTML")
+                    st_msg = bot.reply_to(m, f"{mode_txt}\n⏱ Прошло: 0 мин 0 сек | ⏳ Осталось: ~{init_sec // 60} мин {init_sec % 60} сек\n\n<i>Анализирую запрос и подбираю персонажей...</i>", parse_mode="HTML")
                     sess["msg_id"] = st_msg.message_id
 
                     def worker():
@@ -488,24 +322,31 @@ def start_telegram_bot():
                             t_start = time.time()
                             last_upd = [0.0]
                             try:
-                                def on_step(cur, tot, done_m, total_m, t_lbl, detail_txt=""):
+                                def on_step(*args):
                                     if sess["ctrl"]["paused"]: return
+                                    if len(args) >= 6:
+                                        cur, tot, done_m, total_m, t_lbl, detail_txt = args[:6]
+                                    else:
+                                        cur, tot, t_lbl = args[:3]
+                                        done_m, total_m, detail_txt = cur, tot, args[3] if len(args) > 3 else ""
                                     now = time.time()
                                     if cur > 0 and (now - last_upd[0]) < 2.2:
                                         return
                                     last_upd[0] = now
                                     elapsed = now - t_start
                                     cur_step_rate = (elapsed / done_m) if done_m >= 1 else get_avg_step_time()
-                                    rem_steps = max(1, total_m - done_m)
-                                    rem = int(rem_steps * cur_step_rate)
+                                    rem = int(max(1, total_m - done_m) * cur_step_rate)
+                                    el_i = int(elapsed)
                                     safe_lbl = html.escape(str(t_lbl))
                                     safe_det = html.escape(str(detail_txt))
                                     head = "📝 Пишу сценарий..." if cur == 0 else f"🎨 Анимирую сцену {cur} из {tot} ({safe_lbl} — 3 фазы)..."
-                                    msg_body = f"{head}\n⏳ Осталось примерно {rem // 60} мин {rem % 60} сек (уточняется по скорости кадров).\n\n<i>{safe_det}</i>"
+                                    msg_body = f"{head}\n⏱ Прошло: {el_i // 60} мин {el_i % 60} сек | ⏳ Осталось: ~{rem // 60} мин {rem % 60} сек\n\n<i>{safe_det}</i>"
                                     try: bot.edit_message_text(msg_body, cid, st_msg.message_id, parse_mode="HTML")
                                     except Exception: pass
 
-                                video_file, new_scenes, tot_m = render_video_pipeline(prompt_text, cid, sess["scenes"], is_edit, on_step, sess["ctrl"])
+                                res = render_video_pipeline(prompt_text, cid, sess["scenes"], is_edit, on_step, sess["ctrl"])
+                                video_file, new_scenes = res[0], res[1]
+                                tot_m = res[2] if len(res) > 2 else 16
                                 total_elapsed = time.time() - t_start
                                 if tot_m > 0 and total_elapsed > 10:
                                     save_avg_step_time(total_elapsed / tot_m)
@@ -515,7 +356,7 @@ def start_telegram_bot():
                                 for _ in range(3):
                                     try:
                                         with open(video_file, "rb") as v:
-                                            bot.send_video(cid, v, timeout=120, caption="✅ Готово! Удачные элементы сохранены в мои зарисовки.\n\nСоздать ещё одно видео (напиши новую тему) или что-то изменить в этом (напиши «Измени...»)?")
+                                            bot.send_video(cid, v, timeout=120, caption=f"✅ Готово! Сделано за {int(total_elapsed) // 60} мин {int(total_elapsed) % 60} сек.\nУдачные элементы сохранены в мои зарисовки.\n\nСоздать ещё одно видео (напиши новую тему) или что-то изменить в этом (напиши «Измени...»)?")
                                         break
                                     except Exception:
                                         time.sleep(4)
