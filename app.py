@@ -359,28 +359,45 @@ def start_telegram_bot():
                         with GEN_LOCK:
                             video_file = None
                             t_start = time.time()
-                            last_upd = [0.0]
-                            try:
-                                def on_step(*args):
-                                    if sess["ctrl"]["paused"]: return
-                                    cur, tot, done_m, total_m, t_lbl, detail_txt = args[:6] if len(args) >= 6 else (args[0], args[1], args[0], args[1], args[2], args[3] if len(args) > 3 else "")
-                                    now = time.time()
-                                    if cur > 0 and (now - last_upd[0]) < 2.2: return
-                                    last_upd[0] = now
-                                    elapsed = now - t_start
-                                    rate = (elapsed / done_m) if done_m >= 1 else get_avg_step_time()
-                                    rem = int(max(1, total_m - done_m) * rate)
-                                    el_i = int(elapsed)
-                                    head = "📝 Пишу сценарий..." if cur == 0 else f"🎨 Анимирую сцену {cur} из {tot} ({html.escape(str(t_lbl))})..."
-                                    msg_body = f"{head}\n⏱ Прошло: {el_i // 60} мин {el_i % 60} сек | ⏳ Осталось: ~{rem // 60} мин {rem % 60} сек\n\n<i>{html.escape(str(detail_txt))}</i>"
-                                    try: bot.edit_message_text(msg_body, cid, st_msg.message_id, parse_mode="HTML")
+                            state = {"head": "📝 Пишу сценарий...", "det": "Анализирую тему, сюжет и распределяю роли...", "rem": init_sec, "done": False, "last_text": ""}
+
+                            def push_status():
+                                if sess["ctrl"]["paused"] or state["done"]: return
+                                el_i = int(time.time() - t_start)
+                                rem = max(5, state["rem"])
+                                txt = f"{state['head']}\n⏱ Прошло: {el_i // 60} мин {el_i % 60} сек | ⏳ Осталось: ~{rem // 60} мин {rem % 60} сек\n\n<i>{html.escape(state['det'])}</i>"
+                                if txt == state["last_text"]: return
+                                state["last_text"] = txt
+                                try:
+                                    bot.edit_message_text(txt, cid, st_msg.message_id, parse_mode="HTML")
+                                except Exception:
+                                    try: bot.edit_message_text(re.sub(r"<[^>]+>", "", txt), cid, st_msg.message_id)
                                     except Exception: pass
 
+                            def ticker():
+                                while not state["done"] and not sess["ctrl"]["abort"]:
+                                    time.sleep(4.0)
+                                    if state["rem"] > 6: state["rem"] -= 4
+                                    push_status()
+
+                            threading.Thread(target=ticker, daemon=True).start()
+
+                            try:
+                                def on_step(*args):
+                                    cur, tot, done_m, total_m, t_lbl, detail_txt = args[:6] if len(args) >= 6 else (args[0], args[1], args[0], args[1], args[2], args[3] if len(args) > 3 else "")
+                                    elapsed = time.time() - t_start
+                                    rate = (elapsed / done_m) if done_m >= 1 else get_avg_step_time()
+                                    state["rem"] = int(max(1, total_m - done_m) * rate)
+                                    state["head"] = "📝 Пишу сценарий..." if cur == 0 else f"🎨 Анимирую сцену {cur} из {tot} ({html.escape(str(t_lbl))})..."
+                                    state["det"] = str(detail_txt)
+                                    push_status()
+
                                 res = render_video_pipeline(prompt_text, cid, sess["scenes"], is_edit, on_step, sess["ctrl"])
+                                state["done"] = True
                                 video_file, sess["scenes"] = res[0], res[1]
                                 total_el = time.time() - t_start
                                 if len(res) > 2 and res[2] > 0 and total_el > 10: save_avg_step_time(total_el / res[2])
-                                try: bot.edit_message_text("📤 Отправляю видео...", cid, st_msg.message_id)
+                                try: bot.edit_message_text("📤 Сборка 24 FPS завершена! Отправляю видео...", cid, st_msg.message_id)
                                 except Exception: pass
                                 for _ in range(3):
                                     try:
@@ -391,10 +408,12 @@ def start_telegram_bot():
                                 try: bot.delete_message(cid, st_msg.message_id)
                                 except Exception: pass
                             except Exception as e:
+                                state["done"] = True
                                 if "ABORTED" not in str(e):
                                     try: bot.edit_message_text(f"❌ Ошибка: {e}", cid, st_msg.message_id)
                                     except Exception: pass
                             finally:
+                                state["done"] = True
                                 sess["working"] = False
                                 sess["msg_id"] = None
                                 if video_file and os.path.exists(video_file): os.remove(video_file)
