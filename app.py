@@ -271,6 +271,54 @@ def make_animated_2d_clip(sc, dur, c1, c2):
 
     return VideoClip(render_frame, duration=dur)
 
+def wait_if_paused(ctrl_dict):
+    while ctrl_dict.get("paused", False) and not ctrl_dict.get("abort", False):
+        time.sleep(0.5)
+    if ctrl_dict.get("abort", False):
+        raise RuntimeError("ABORTED_BY_NEW_TASK")
+
+def render_video_pipeline(topic_text, uid, prev_scenes=None, is_edit=False, progress_cb=None, ctrl_dict=None):
+    if ctrl_dict is None: ctrl_dict = {"paused": False, "abort": False}
+    files, clips = [], []
+    out = f"video_{uid}.mp4"
+    try:
+        wait_if_paused(ctrl_dict)
+        if progress_cb: progress_cb(0, 1, 0, 1, "Сценарий", "Подбираю случайных героев и пишу сценарий...")
+        scenes, c1, c2 = build_script(topic_text, prev_scenes, is_edit)
+        tot = len(scenes)
+        total_micro = tot * 2 + 1
+        done_micro = 0
+
+        for i, sc in enumerate(scenes, 1):
+            wait_if_paused(ctrl_dict)
+            t_lbl = sc.get("time", f"Сцена {i}")
+            au = f"a_{uid}_{i}.mp3"
+            files.append(au)
+            spk = sc.get("speaker", c1)
+            v_style = sc.get("voice_style", "active_boy")
+            is_girl = (spk.lower() == c2.lower()) or (v_style == "girl")
+
+            if progress_cb: progress_cb(i, tot, done_micro, total_micro, t_lbl, f"Озвучиваю персонажа {spk}: «{sc['text'][:38]}...»")
+            make_reference_voice(sc["text"], v_style, is_girl, au)
+            done_micro += 1
+            ac = AudioFileClip(au)
+            dur = ac.duration + 0.2
+
+            if progress_cb: progress_cb(i, tot, done_micro, total_micro, t_lbl, f"Анимирую 24 FPS сцену: {sc.get('badge', t_lbl)}...")
+            clips.append(make_animated_2d_clip(sc, dur, c1, c2).set_audio(ac))
+            done_micro += 1
+
+        wait_if_paused(ctrl_dict)
+        if progress_cb: progress_cb(tot, tot, done_micro, total_micro, "Финал", "Выполняю финальный рендер 24 FPS...")
+        concatenate_videoclips(clips, method="compose").write_videofile(out, fps=24, codec="libx264", audio_codec="aac", logger=None)
+        return out, scenes, total_micro
+    finally:
+        for c in clips:
+            try: c.close()
+            except: pass
+        for f in files:
+            if os.path.exists(f): os.remove(f)
+
 @st.cache_resource
 def start_telegram_bot():
     threading.Thread(target=get_silero_model, daemon=True).start()
