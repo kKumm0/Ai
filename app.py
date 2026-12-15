@@ -6,6 +6,7 @@ from moviepy.editor import ImageClip, AudioFileClip, CompositeVideoClip, concate
 
 TG_TOKEN = "9038530092:AAE0qWBh9fKLDspa38_w_ObE1FYJ8YOm3pw"
 GEN_LOCK = threading.Lock()
+GLOBAL_SESSIONS = {}
 SPEED_FILE = "speed_stats.json"
 SKETCH_DIR = "sketches_bank"
 os.makedirs(SKETCH_DIR, exist_ok=True)
@@ -297,7 +298,6 @@ def start_telegram_bot():
             try:
                 bot = telebot.TeleBot(TG_TOKEN)
                 bot.remove_webhook()
-                sessions = {}
 
                 @bot.message_handler(commands=["start"])
                 def start_cmd(m):
@@ -306,7 +306,7 @@ def start_telegram_bot():
                 @bot.message_handler(content_types=["text", "video", "photo", "document"])
                 def handle_any(m):
                     cid = m.chat.id
-                    sess = sessions.setdefault(cid, {"scenes": None, "ctrl": {"paused": False, "abort": False}, "working": False, "msg_id": None})
+                    sess = GLOBAL_SESSIONS.setdefault(cid, {"scenes": None, "ctrl": {"paused": False, "abort": False}, "working": False, "msg_id": None})
                     prompt_text = (m.caption or m.text or "").strip()
                     if not prompt_text:
                         bot.reply_to(m, "Мне мало материала для того чтобы собрать мульт! Пожалуйста, пришлите мне больше информации: «Сюжет, тема».")
