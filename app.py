@@ -112,43 +112,26 @@ def build_script(topic_text, prev_scenes=None, is_edit=False):
          "frame1": "completing the task", "frame2": "celebrating together", "frame3": "happy waving finale"}
     ], c1, c2
 
-SILERO_CACHE = {"model": None, "loading": False}
-def _bg_load_silero():
-    if SILERO_CACHE["loading"] or SILERO_CACHE["model"] is not None: return
-    SILERO_CACHE["loading"] = True
-    try:
-        import torch
-        m, _ = torch.hub.load(repo_or_dir="snakers4/silero-models", model="silero_tts", language="ru", speaker="v4_ru")
-        m.to(torch.device("cpu"))
-        SILERO_CACHE["model"] = m
-    except Exception: pass
-    finally: SILERO_CACHE["loading"] = False
-
-threading.Thread(target=_bg_load_silero, daemon=True).start()
-
 def make_reference_voice(text, voice_style, is_girl, out):
-    silero = SILERO_CACHE.get("model")
-    if silero is not None:
+    if is_girl or voice_style == "girl":
+        candidates = [("ru-RU-SvetlanaNeural", "+8%", "+4Hz"), ("ru-RU-DariyaNeural", "+6%", "+2Hz")]
+    elif voice_style == "deep_boy":
+        candidates = [("ru-RU-DmitryNeural", "+2%", "-8Hz"), ("ru-RU-DmitryNeural", "+0%", "-5Hz")]
+    elif voice_style == "narrator":
+        candidates = [("ru-RU-DmitryNeural", "+6%", "+0Hz"), ("ru-RU-DmitryNeural", "+4%", "-2Hz")]
+    else:
+        candidates = [("ru-RU-DmitryNeural", "+10%", "+6Hz"), ("ru-RU-DmitryNeural", "+8%", "+4Hz")]
+
+    for v_name, rate, pitch in candidates:
         try:
-            if is_girl or voice_style == "girl": sp, af = "baya", "atempo=1.04"
-            elif voice_style == "deep_boy": sp, af = "aidar", "asetrate=48000*0.94,aresample=48000,atempo=1.04"
-            elif voice_style == "narrator": sp, af = "eugene", "atempo=1.03"
-            else: sp, af = "aidar", "asetrate=48000*1.04,aresample=48000,atempo=1.02"
-            wav_tmp = out + "_sil.wav"
-            silero.save_wav(text=text, speaker=sp, sample_rate=48000, audio_path=wav_tmp)
-            if os.path.exists(wav_tmp) and os.path.getsize(wav_tmp) > 500:
-                subprocess.run(["ffmpeg", "-y", "-i", wav_tmp, "-af", af, "-c:a", "libmp3lame", "-q:a", "2", out], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                os.remove(wav_tmp)
-                if os.path.exists(out) and os.path.getsize(out) > 200: return
-        except Exception: pass
-    try:
-        v_name = "ru-RU-SvetlanaNeural" if (is_girl or voice_style == "girl") else "ru-RU-DmitryNeural"
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        loop.run_until_complete(edge_tts.Communicate(text, v_name, rate="+6%").save(out))
-        loop.close()
-        if os.path.exists(out) and os.path.getsize(out) > 150: return
-    except Exception: pass
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+            loop.run_until_complete(edge_tts.Communicate(text, v_name, rate=rate, pitch=pitch).save(out))
+            loop.close()
+            if os.path.exists(out) and os.path.getsize(out) > 150:
+                return
+        except Exception:
+            pass
     from gtts import gTTS
     gTTS(text=text, lang="ru").save(out)
 
@@ -166,8 +149,7 @@ def find_or_save_sketch(tags_text, pose_desc, seed, out_path, key_obj=""):
         if overlap > best_score and overlap >= 2:
             best_score, best_item = overlap, item
 
-    # Берём не саму старую картинку точь-в-точь, а её стиль и лучший визуальный образ как вдохновение
-    style_ref = f", inspired by aesthetic and colors of {best_item['key_obj']}" if (best_item and best_item.get("key_obj")) else ""
+    style_ref = f", inspired by aesthetic of {best_item['key_obj']}" if (best_item and best_item.get("key_obj")) else ""
     unique_salt = random.randint(1, 999999)
     prompt = (
         f"2D flat vector cartoon animation still, bold clean black ink outlines, cel-shaded vibrant colors, "
@@ -181,12 +163,12 @@ def find_or_save_sketch(tags_text, pose_desc, seed, out_path, key_obj=""):
     ]
     for url in urls:
         try:
-            r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=35)
+            r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=15)
             if r.status_code == 200 and len(r.content) > 8000:
                 with open(out_path, "wb") as f: f.write(r.content)
                 im = Image.open(out_path).convert("RGB").resize((W, H), Image.LANCZOS)
                 im.save(out_path, quality=95)
-                sk_file = os.path.join(SKETCH_DIR, f"sk_{int(time.monotonic()*1000)}_{random.randint(10,99)}.jpg")
+                sk_file = os.path.join(SKETCH_DIR, f"sk_{int(time.time()*1000)}_{random.randint(10,99)}.jpg")
                 im.save(sk_file, quality=90)
                 bank.append({"file": sk_file, "words": list(words)[:25], "key_obj": key_obj or pose_desc[:40]})
                 if len(bank) > 100:
@@ -194,7 +176,11 @@ def find_or_save_sketch(tags_text, pose_desc, seed, out_path, key_obj=""):
                     if os.path.exists(old["file"]): os.remove(old["file"])
                 json.dump(bank, open(SKETCH_INDEX, "w", encoding="utf-8"), ensure_ascii=False)
                 return True, bool(style_ref)
-        except Exception: time.sleep(1)
+        except Exception:
+            pass
+    if best_item and os.path.exists(best_item.get("file", "")):
+        Image.open(best_item["file"]).convert("RGB").resize((W, H), Image.LANCZOS).save(out_path, quality=95)
+        return True, True
     return False, False
 
 def create_hud_overlay(out_path, time_label, speaker, subtitle, is_girl):

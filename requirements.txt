@@ -1,6 +1,3 @@
---extra-index-url https://pytorch.org
-torch
-omegaconf
 streamlit
 edge-tts
 gTTS
