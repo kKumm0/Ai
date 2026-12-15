@@ -1,10 +1,14 @@
-import os, re, json, asyncio, textwrap, random, urllib.parse, requests, edge_tts
+import os, re, json, asyncio, textwrap, random, threading, requests, telebot, edge_tts
 import streamlit as st
 from PIL import Image, ImageDraw, ImageFont
 from moviepy.editor import ImageClip, AudioFileClip, concatenate_videoclips
 
+TG_TOKEN = "9038530092:AAE0qWBh9fKLDspa38_w_ObE1FYJ8YOm3pw"
+GEN_LOCK = threading.Lock()
+
 st.set_page_config(page_title="2D Видео ИИ", page_icon="🎬")
-st.title("🎬 Генератор 2D-анимаций")
+st.title("🎬 Генератор 2D-анимаций + Telegram-бот 24/7")
+st.success("✅ Telegram-бот @VideoAI_free активен в облаке и отвечает 24/7!")
 
 def ask_free_ai(topic_text):
     sys_p = (
@@ -17,7 +21,6 @@ def ask_free_ai(topic_text):
         "и говорящего строго 'Егор' или 'Лиза'. Верни СТРОГО JSON-массив без markdown: "
         '[{"time": "Через 10 минут", "bg": "room", "speaker": "Егор", "text": "Реплика на русском (2 предложения) строго по теме пользователя"}]'
     )
-    # Источник 1: бесплатный OpenAI-совместимый шлюз без ключа
     try:
         r = requests.post(
             "https://" + "api.llm7.io/v1/chat/completions",
@@ -38,7 +41,6 @@ def build_script(topic_text):
     ai_res = ask_free_ai(topic_text)
     if ai_res and isinstance(ai_res, list) and len(ai_res) > 0:
         return ai_res
-
     lines = [l.strip() for l in topic_text.splitlines() if l.strip()]
     theme = re.sub(r"^(?:сделай\s+2[дd]\s+анимаци[юя]|тема)[:\s-]*", "", lines[0], flags=re.I).strip() if lines else "Чрезвычайная ситуация"
     raw_nums = re.findall(r"(?:через\s+)?(\d+)(?:\s*(минут\w*|мин|час\w*|дн\w*|день))?", topic_text, flags=re.I)
@@ -135,35 +137,75 @@ def make_voice(text, speaker, out):
     loop.run_until_complete(edge_tts.Communicate(text, v_name).save(out))
     loop.close()
 
-topic = st.text_area("Опиши тему и сюжет в любом свободном виде:", height=160,
-    placeholder="Сделай 2Д анимацию\nТема: Что будет если... Вся вода пропадёт через 1 день?\nСюжет: Что будет через 10 минут, 30, 1 час, 5, 10, 24 часа и через 7 дней\nРассказывай как нужно выживать и что делать...")
-
-if st.button("Создать 2D-анимацию", type="primary") and topic.strip():
-    prog = st.progress(0, text="Нейросеть пишет уникальный сценарий по твоей теме...")
+def render_video_pipeline(topic_text, uid, progress_cb=None):
     files, clips = [], []
+    out = f"video_{uid}.mp4"
     try:
-        scenes = build_script(topic)
+        scenes = build_script(topic_text)
         for i, sc in enumerate(scenes, 1):
-            prog.progress(int(i / (len(scenes) + 1) * 90), text=f"Собираю сцену {i}/{len(scenes)} ({sc.get('time','')})...")
-            im, au = f"s_{i}.png", f"a_{i}.mp3"
+            if progress_cb:
+                progress_cb(i, len(scenes), sc.get("time", ""))
+            im, au = f"s_{uid}_{i}.png", f"a_{uid}_{i}.mp3"
             files += [im, au]
             spk = sc.get("speaker", "Егор")
             draw_2d_scene(im, sc.get("bg", "room"), sc.get("time", ""), spk, sc["text"])
             make_voice(sc["text"], spk, au)
             ac = AudioFileClip(au)
             clips.append(ImageClip(im).set_duration(ac.duration + 0.3).set_audio(ac))
-        prog.progress(95, text="Склеиваю видео...")
-        out = "final_video.mp4"
         concatenate_videoclips(clips, method="compose").write_videofile(out, fps=24, codec="libx264", audio_codec="aac", logger=None)
-        prog.progress(100, text="Готово!")
-        st.video(out)
-        with open(out, "rb") as f:
-            st.download_button("⬇️ Скачать MP4", f, file_name="animation.mp4", mime="video/mp4")
-    except Exception as e:
-        st.error(f"Ошибка: {e}")
+        return out
     finally:
         for c in clips:
             try: c.close()
             except: pass
         for f in files:
             if os.path.exists(f): os.remove(f)
+
+@st.cache_resource
+def start_telegram_bot():
+    bot = telebot.TeleBot(TG_TOKEN)
+    @bot.message_handler(commands=["start"])
+    def start_cmd(m):
+        bot.reply_to(m, "Привет! Напиши тему и сюжет в любом свободном виде — я напишу сценарий, нарисую 2D-сцены и пришлю озвученное видео!")
+
+    @bot.message_handler(func=lambda m: True)
+    def handle_tg(m):
+        if GEN_LOCK.locked():
+            bot.reply_to(m, "⏳ Сейчас делаю видео другому пользователю, вы в очереди...")
+        with GEN_LOCK:
+            cid = m.chat.id
+            st_msg = bot.reply_to(m, "📝 1/3 Пишу сценарий строго по твоей теме и таймингам...")
+            video_file = None
+            try:
+                def on_step(cur, tot, t_lbl):
+                    try:
+                        bot.edit_message_text(f"🎨 2/3 Собираю сцену {cur}/{tot} ({t_lbl})...", cid, st_msg.message_id)
+                    except Exception:
+                        pass
+                video_file = render_video_pipeline(m.text, cid, on_step)
+                bot.edit_message_text("📤 3/3 Отправляю готовое видео...", cid, st_msg.message_id)
+                with open(video_file, "rb") as v:
+                    bot.send_video(cid, v, caption="✅ Готово!")
+                bot.delete_message(cid, st_msg.message_id)
+            except Exception as e:
+                bot.edit_message_text(f"❌ Ошибка: {e}", cid, st_msg.message_id)
+            finally:
+                if video_file and os.path.exists(video_file):
+                    os.remove(video_file)
+
+    threading.Thread(target=lambda: bot.polling(none_stop=True, skip_pending=True), daemon=True).start()
+    return True
+
+start_telegram_bot()
+
+topic = st.text_area("Также можно создать видео прямо здесь на сайте:", height=140,
+    placeholder="Сделай 2Д анимацию\nТема: Что будет если... Вся вода пропадёт через 1 день?\nСюжет: Что будет через 10 минут, 30, 1 час, 5, 10, 24 часа и через 7 дней...")
+
+if st.button("Создать 2D-анимацию", type="primary") and topic.strip():
+    prog = st.progress(0, text="Готовлю сцены...")
+    with GEN_LOCK:
+        v_path = render_video_pipeline(topic, "web", lambda c, t, l: prog.progress(int(c / (t + 1) * 90), text=f"Сцена {c}/{t} ({l})..."))
+    prog.progress(100, text="Готово!")
+    st.video(v_path)
+    with open(v_path, "rb") as f:
+        st.download_button("⬇️ Скачать MP4", f, file_name="animation.mp4", mime="video/mp4")
