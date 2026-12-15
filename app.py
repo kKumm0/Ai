@@ -117,90 +117,72 @@ def build_script(topic_text, prev_scenes=None, is_edit=False):
     ], c1, c2
 def generate_base_art(art_prompt, out_path):
     W, H = 720, 1280
-    full_prompt = f"{art_prompt}, vibrant 2d animated movie still, rich detailed background, expressive characters, crisp lineart, no text, vertical 9:16"
-    enc = urllib.parse.quote(full_prompt)
-    seed = random.randint(10, 99999)
+    style_boost = (
+        f"{art_prompt}, professional 2d cartoon animation still, bold clean ink outlines, "
+        "cel shaded coloring, rich detailed textured background, cinematic lighting, "
+        "expressive cartoon characters, high detail, vertical 9:16, no text, no watermarks"
+    )
+    enc = urllib.parse.quote(style_boost)
+    seed = random.randint(100, 999999)
     urls = [
-        "https://" + f"image.pollinations.ai/prompt/{enc}?width=720&height=1280&nologo=true&model=flux&seed={seed}",
-        "https://" + f"image.pollinations.ai/prompt/{enc}?width=720&height=1280&nologo=true&model=turbo&seed={seed+1}"
+        "https://" + f"image.pollinations.ai/prompt/{enc}?width=768&height=1344&nologo=true&model=flux&seed={seed}",
+        "https://" + f"image.pollinations.ai/prompt/{enc}?width=768&height=1344&nologo=true&model=turbo&seed={seed+7}"
     ]
     for url in urls:
         for _ in range(2):
             try:
-                r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=45)
+                r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=50)
                 if r.status_code == 200 and len(r.content) > 8000:
                     with open(out_path, "wb") as f: f.write(r.content)
-                    im = Image.open(out_path).convert("RGB").resize((W, H), Image.LANCZOS)
-                    im.save(out_path)
+                    im = Image.open(out_path).convert("RGB").resize((820, 1456), Image.LANCZOS)
+                    # Добавляем мягкую текстуру и глубину цвета
+                    vig = Image.new("RGBA", im.size, (0, 0, 0, 0))
+                    dv = ImageDraw.Draw(vig)
+                    for step in range(40):
+                        alpha = int(110 * (step / 40) ** 2)
+                        dv.rectangle([step*4, step*6, im.width - step*4, im.height - step*6], outline=(0, 0, 0, alpha), width=5)
+                    im = Image.alpha_composite(im.convert("RGBA"), vig).convert("RGB")
+                    im.save(out_path, quality=95)
                     return True
             except Exception:
                 time.sleep(1)
     return False
 
-def render_animated_overlay(base_img, out_path, motion, time_label, speaker, subtitle, is_girl, frame_idx, particles):
+def create_hud_overlay(out_path, time_label, speaker, subtitle, is_girl):
     W, H = 720, 1280
-    zoom = 1.0 + 0.008 * frame_idx
-    nw, nh = int(W * zoom), int(H * zoom)
-    zoomed = base_img.resize((nw, nh), Image.LANCZOS)
-    ox = int((nw - W) * (0.5 + 0.3 * math.sin(frame_idx * 0.25)))
-    oy = int((nh - H) * (0.5 + 0.2 * math.cos(frame_idx * 0.2)))
-    frame = zoomed.crop((ox, oy, ox + W, oy + H)).convert("RGBA")
-
-    overlay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    d = ImageDraw.Draw(overlay)
-
-    for px, py, sz, spd in particles:
-        if motion == "snow":
-            nx = int((px + math.sin(frame_idx * 0.4 + py) * 18) % W)
-            ny = int((py + frame_idx * spd * 14) % H)
-            d.ellipse([nx, ny, nx + sz, ny + sz], fill=(255, 255, 255, 210))
-        elif motion == "sparkles":
-            nx = int((px + math.cos(frame_idx * 0.3 + px) * 12) % W)
-            ny = int((py - frame_idx * spd * 10) % H)
-            pulse = max(2, int(sz * (0.6 + 0.5 * abs(math.sin(frame_idx * 0.6 + px)))))
-            d.ellipse([nx - pulse, ny - pulse, nx + pulse, ny + pulse], fill=(255, 235, 110, 230))
-        elif motion == "leaves":
-            nx = int((px + frame_idx * spd * 18) % W)
-            ny = int((py + math.sin(frame_idx * 0.5 + px) * 22 + frame_idx * 6) % H)
-            d.ellipse([nx, ny, nx + sz + 5, ny + sz], fill=(245, 165, 55, 210))
-        else:
-            nx = int((px + math.sin(frame_idx * 0.3 + py) * 14) % W)
-            ny = int((py - frame_idx * spd * 12) % H)
-            d.ellipse([nx, ny, nx + sz, ny + sz], fill=(180, 235, 255, 160))
-
+    ov = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(ov)
     try:
         f_time = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 28)
-        f_spk = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 25)
-        f_sub = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 31)
+        f_spk = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 26)
+        f_sub = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 36)
     except:
         f_time = f_spk = f_sub = ImageFont.load_default()
 
     if time_label:
-        d.rounded_rectangle([W//2 - 200, 42, W//2 + 200, 96], radius=22, fill=(245, 190, 40, 235), outline=(0, 0, 0, 255), width=3)
-        d.text((W//2, 69), time_label, fill=(0, 0, 0, 255), font=f_time, anchor="mm")
+        d.rounded_rectangle([W//2 - 205, 48, W//2 + 205, 102], radius=24, fill=(245, 190, 35, 245), outline=(0, 0, 0, 255), width=4)
+        d.text((W//2, 75), time_label, fill=(0, 0, 0, 255), font=f_time, anchor="mm")
 
-    lines = textwrap.wrap(subtitle, width=28)
-    box_h = 80 + len(lines) * 40
-    y_top = H - box_h - 45
-    d.rounded_rectangle([35, y_top, W - 35, H - 38], radius=26, fill=(12, 16, 28, 205), outline=(255, 255, 255, 80), width=2)
+    lines = textwrap.wrap(subtitle, width=24)
+    total_h = len(lines) * 46
+    y_start = H - total_h - 95
 
     if speaker:
-        spk_col = (235, 85, 145, 255) if is_girl else (45, 125, 245, 255)
-        d.rounded_rectangle([58, y_top - 20, 260, y_top + 20], radius=15, fill=spk_col)
-        d.text((159, y_top), speaker, fill=(255, 255, 255, 255), font=f_spk, anchor="mm")
+        spk_col = (235, 80, 140, 245) if is_girl else (40, 125, 245, 245)
+        d.rounded_rectangle([W//2 - 110, y_start - 54, W//2 + 110, y_start - 14], radius=16, fill=spk_col, outline=(0, 0, 0, 255), width=3)
+        d.text((W//2, y_start - 34), speaker, fill=(255, 255, 255, 255), font=f_spk, anchor="mm")
 
-    y = y_top + 45
+    y = y_start + 15
     for l in lines:
-        d.text((W//2, y), l, fill=(255, 255, 255, 255), font=f_sub, anchor="mm")
-        y += 40
-
-    Image.alpha_composite(frame, overlay).convert("RGB").save(out_path)
+        d.text((W//2, y), l, fill=(255, 255, 255, 255), font=f_sub, anchor="mm", stroke_width=5, stroke_fill=(0, 0, 0, 255))
+        y += 46
+    ov.save(out_path)
 
 def make_human_voice(text, speaker_name, is_girl, out):
     pool = GIRL_VOICES if is_girl else BOY_VOICES
     idx = sum(ord(ch) for ch in speaker_name) % len(pool)
     v_name, rate, pitch = pool[idx]
-    for candidate in [(v_name, rate, pitch), (pool[0][0], "+0%", "+0Hz")]:
+    for candidate in [(v_name, "+12%", pitch), (pool[0][0], "+10%", "+0Hz")]:
         try:
             loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
@@ -214,37 +196,46 @@ def make_human_voice(text, speaker_name, is_girl, out):
     from gtts import gTTS
     raw = out + "_raw.mp3"
     gTTS(text=text, lang="ru").save(raw)
-    af = "asetrate=24000*1.18,aresample=24000,atempo=0.95" if is_girl else "asetrate=24000*0.86,aresample=24000,atempo=1.16"
+    af = "asetrate=24000*1.18,aresample=24000,atempo=0.96" if is_girl else "asetrate=24000*0.86,aresample=24000,atempo=1.18"
     subprocess.run(["ffmpeg", "-y", "-i", raw, "-af", af, out], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if os.path.exists(raw): os.remove(raw)
 
 def render_video_pipeline(topic_text, uid, prev_scenes=None, is_edit=False, progress_cb=None):
+    from moviepy.editor import CompositeVideoClip
     files, clips = [], []
     out = f"video_{uid}.mp4"
+    W, H = 720, 1280
     try:
         scenes, c1, c2 = build_script(topic_text, prev_scenes, is_edit)
         tot = len(scenes)
         for i, sc in enumerate(scenes, 1):
             if progress_cb: progress_cb(i, tot, sc.get("time", ""))
-            base_p, au = f"base_{uid}_{i}.png", f"a_{uid}_{i}.mp3"
-            files += [base_p, au]
+            base_p, hud_p, au = f"base_{uid}_{i}.png", f"hud_{uid}_{i}.png", f"a_{uid}_{i}.mp3"
+            files += [base_p, hud_p, au]
             spk = sc.get("speaker", c1)
             is_girl = is_female_name(spk, sc.get("gender", ""))
-            ok = generate_base_art(sc.get("art_prompt", "2d cartoon scene"), base_p)
-            base_img = Image.open(base_p).convert("RGB") if ok else Image.new("RGB", (720, 1280), (45, 75, 135))
+            ok = generate_base_art(sc.get("art_prompt", "2d cartoon animation scene"), base_p)
+            if not ok:
+                Image.new("RGB", (820, 1456), (40, 70, 130)).save(base_p)
+
+            create_hud_overlay(hud_p, sc.get("time", ""), spk, sc["text"], is_girl)
             make_human_voice(sc["text"], spk, is_girl, au)
             ac = AudioFileClip(au)
-            dur = ac.duration + 0.3
-            steps = max(6, int(dur * 4))
-            step_dur = dur / steps
-            particles = [(random.randint(0, 720), random.randint(0, 1280), random.randint(4, 10), random.uniform(0.7, 1.5)) for _ in range(28)]
-            sub_clips = []
-            for f_idx in range(steps):
-                fp = f"fr_{uid}_{i}_{f_idx}.png"
-                files.append(fp)
-                render_animated_overlay(base_img, fp, sc.get("motion", "sparkles"), sc.get("time", ""), spk, sc["text"], is_girl, f_idx, particles)
-                sub_clips.append(ImageClip(fp).set_duration(step_dur))
-            clips.append(concatenate_videoclips(sub_clips, method="compose").set_audio(ac))
+            dur = ac.duration + 0.25
+
+            # Плавное 24 FPS движение камеры (чередование наезда и отъезда)
+            zoom_in = (i % 2 == 1)
+            bg_clip = ImageClip(base_p).set_duration(dur)
+            if zoom_in:
+                bg_clip = bg_clip.resize(lambda t, d=dur: 0.88 + 0.12 * (t / max(0.1, d)))
+            else:
+                bg_clip = bg_clip.resize(lambda t, d=dur: 1.0 - 0.11 * (t / max(0.1, d)))
+            bg_clip = bg_clip.set_position(("center", "center"))
+
+            hud_clip = ImageClip(hud_p).set_duration(dur)
+            scene_clip = CompositeVideoClip([bg_clip, hud_clip], size=(W, H)).set_duration(dur).set_audio(ac)
+            clips.append(scene_clip)
+
         concatenate_videoclips(clips, method="compose").write_videofile(out, fps=24, codec="libx264", audio_codec="aac", logger=None)
         return out, scenes
     finally:
@@ -264,7 +255,7 @@ def start_telegram_bot():
 
                 @bot.message_handler(commands=["start"])
                 def start_cmd(m):
-                    bot.reply_to(m, "Привет! Напиши любую тему, сюжет и имена персонажей — я нарисую детальный 2D-мультфильм с движением объектов и раздельными голосами!")
+                    bot.reply_to(m, "Привет! Напиши любую тему, рецепт, ситуацию или сюжет — сделаю качественный 2D-мультфильм с плавной камерой, текстурами и живыми голосами!")
 
                 @bot.message_handler(content_types=["text", "video", "photo", "document"])
                 def handle_any(m):
@@ -272,15 +263,15 @@ def start_telegram_bot():
                     sess = sessions.setdefault(cid, {"scenes": None})
                     prompt_text = (m.caption or m.text or "").strip()
                     if not prompt_text:
-                        bot.reply_to(m, "Напиши текстом тему, сюжет или персонажей!")
+                        bot.reply_to(m, "Напиши текстом тему, рецепт, ситуацию или сюжет!")
                         return
                     low = prompt_text.lower()
-                    has_new = any(w in low for w in ("тема:", "тема ", "сюжет:", "сюжет ", "персонажи", "герои", "сделай 2д", "сделай видео", "сделай анимац"))
+                    has_new = any(w in low for w in ("тема:", "тема ", "сюжет:", "сюжет ", "рецепт", "ситуац", "персонажи", "герои", "сделай 2д", "сделай видео", "сделай анимац"))
                     has_edit = any(w in low for w in ("измени", "измини", "исправь", "испарвь", "поменяй", "переделай", "добавь", "убери"))
                     is_edit = bool(sess["scenes"]) and (has_edit or not has_new)
 
-                    mode_txt = "✏️ Вношу правки в прошлый ролик..." if is_edit else "🤔 Придумываю живой сценарий по твоей теме..."
-                    st_msg = bot.reply_to(m, f"{mode_txt}\n⏳ Примерное время ожидания: ~45 сек.")
+                    mode_txt = "✏️ Переделываю ролик по твоим правкам..." if is_edit else "🤔 Пишу сценарий и прорабатываю сцены..."
+                    st_msg = bot.reply_to(m, f"{mode_txt}\n⏳ Примерное время создания: ~50–65 сек.")
 
                     if GEN_LOCK.locked():
                         bot.edit_message_text(f"{mode_txt}\n⏳ Вы в очереди, старт через ~30 сек...", cid, st_msg.message_id)
@@ -291,15 +282,15 @@ def start_telegram_bot():
                         try:
                             def on_step(cur, tot, t_lbl):
                                 elapsed = time.time() - t_start
-                                avg_s = max(8.0, elapsed / max(1, cur - 1)) if cur > 1 else 10.0
+                                avg_s = max(9.0, elapsed / max(1, cur - 1)) if cur > 1 else 11.0
                                 rem = int((tot - cur + 1) * avg_s)
                                 try: bot.edit_message_text(f"🎨 Рисую и анимирую сцену {cur} из {tot} ({t_lbl})...\n⏳ Осталось примерно {rem} сек.", cid, st_msg.message_id)
                                 except Exception: pass
                             video_file, new_scenes = render_video_pipeline(prompt_text, cid, sess["scenes"], is_edit, on_step)
                             sess["scenes"] = new_scenes
-                            bot.edit_message_text("📤 Почти готово! Отправляю мини-ролик...", cid, st_msg.message_id)
+                            bot.edit_message_text("📤 Финальный рендер завершён! Отправляю видео...", cid, st_msg.message_id)
                             with open(video_file, "rb") as v:
-                                bot.send_video(cid, v, caption="✅ Готово!\n\nХочешь создать ещё один ролик (напиши новую тему и сюжет) или что-то изменить в этом (напиши «Измени...» или «Исправь...»)?")
+                                bot.send_video(cid, v, caption="✅ Готово!\n\nСоздать ещё одно видео (напиши новую тему, рецепт или ситуацию) или что-то изменить в этом (напиши «Измени...» или «Исправь...»)?")
                             bot.delete_message(cid, st_msg.message_id)
                         except Exception as e:
                             bot.edit_message_text(f"❌ Ошибка: {e}", cid, st_msg.message_id)
