@@ -51,19 +51,22 @@ def is_female_name(name, gender_hint=""):
     boys = {"никита", "илья", "данила", "даня", "лёша", "леша", "саша", "женя", "миша", "дима", "ваня", "петя", "коля", "вова", "гоша", "стёпа", "степа", "рома", "тима", "артём", "артем", "егор", "максим", "денис", "кирилл", "антон", "влад", "глеб", "марк", "матвей", "тимур", "руслан", "богдан", "ярослав", "захар", "серёжа", "сережа", "андрей", "паша", "костя", "вадим", "олег", "игорь"}
     return False if n in boys else n.endswith(("а", "я", "ь"))
 
+
 def ask_free_ai(prompt_text, c1, c2, prev_scenes=None, is_edit=False):
+    uniq = random.randint(1000, 999999)
     sys_p = (
-        "Ты сценарист 2D-мультфильмов. Пойми запрос пользователя на 100% (рецепт, ситуация, космос, праздник, история) и создай полноценный ролик из 5–7 сцен с героями "
-        f"'{c1}' и '{c2}'. Запрещено говорить слова 'Тема:', 'Сюжет:'. "
+        f"Ты креативный режиссёр 2D-мультфильмов (вариация #{uniq}). Создай УНИКАЛЬНЫЙ ролик из 5–6 сцен с героями '{c1}' и '{c2}'. "
+        "Придумай свежие диалоги и ракурсы! Запрещено говорить слова 'Тема:', 'Сюжет:'. "
         "Верни СТРОГО JSON-массив без markdown: "
         "[{'time':'Сцена 1','speaker':'" + c1 + "','gender':'boy|girl','voice_style':'active_boy|deep_boy|girl|narrator',"
         "'text':'Живая реплика 1-2 предложения на русском','char_desc':'consistent 2d cartoon characters in english',"
-        "'bg_desc':'detailed 2d background in english','frame1':'pose 1 in english','frame2':'pose 2 in english','frame3':'pose 3 in english'}]"
+        "'bg_desc':'detailed 2d background in english','key_object':'main visual landmark e.g. glowing moon or tree',"
+        "'frame1':'unique pose 1 in english','frame2':'unique pose 2 in english','frame3':'unique pose 3 in english'}]"
     )
-    user_msg = f"Прошлый сценарий: {json.dumps(prev_scenes, ensure_ascii=False)}\nПравка: {prompt_text}" if (is_edit and prev_scenes) else prompt_text
+    user_msg = f"Прошлый сценарий: {json.dumps(prev_scenes, ensure_ascii=False)}\nПравка: {prompt_text}" if (is_edit and prev_scenes) else f"{prompt_text} (уникальная постановка #{uniq})"
     for ep in ["https://" + "api.llm7.io/v1/chat/completions", "https://" + "text.pollinations.ai/openai"]:
         try:
-            r = requests.post(ep, json={"model": "gpt-4o-mini", "temperature": 0.75, "messages": [{"role": "system", "content": sys_p}, {"role": "user", "content": user_msg}]}, timeout=12)
+            r = requests.post(ep, json={"model": "gpt-4o-mini", "temperature": 0.9, "messages": [{"role": "system", "content": sys_p}, {"role": "user", "content": user_msg}]}, timeout=12)
             if r.status_code == 200:
                 raw = r.json()["choices"][0]["message"]["content"].strip()
                 data = json.loads(raw[raw.find("["):raw.rfind("]")+1])
@@ -76,45 +79,55 @@ def build_script(topic_text, prev_scenes=None, is_edit=False):
     ai_res = ask_free_ai(topic_text, c1, c2, prev_scenes, is_edit)
     if ai_res: return ai_res, c1, c2
     t = topic_text.lower()
+    ang = random.choice(["wide cinematic angle", "dynamic low angle", "close-up expressive shot", "dramatic side view"])
     if any(w in t for w in ("космос", "ракет", "лун", "планет", "звезд")):
         return [
-            {"time": "Старт с Земли", "speaker": c1, "voice_style": "active_boy", "text": f"{c2}, обратный отсчёт пошёл! Три, два, один — ракета взлетает в космос!",
-             "char_desc": "two 2d cartoon astronauts in spacesuits", "bg_desc": "2d cartoon launchpad on Earth with bright sky",
-             "frame1": "inside rocket cockpit pressing launch button", "frame2": "rocket blasting off with bright fire and smoke", "frame3": "rocket soaring high into the blue sky"},
-            {"time": "Открытый космос", "speaker": c2, "voice_style": "girl", "text": f"Посмотри в иллюминатор, {c1}! Земля осталась позади, а вокруг сияют звёзды!",
-             "char_desc": "two 2d cartoon astronauts in spacesuits", "bg_desc": "deep outer space with glowing stars and Earth in distance",
-             "frame1": "looking out rocket window in amazement", "frame2": "rocket flying smoothly past bright stars", "frame3": "floating in zero gravity smiling"},
-            {"time": "Подлёт к Луне", "speaker": c1, "voice_style": "deep_boy", "text": f"Вижу Луну прямо по курсу! Включаю тормозные двигатели, готовимся к посадке!",
-             "char_desc": "two 2d cartoon astronauts in spacesuits", "bg_desc": "large cratered Moon surface approaching in 2d cartoon style",
-             "frame1": "steering rocket controls towards the Moon", "frame2": "rocket descending slowly toward lunar craters", "frame3": "landing legs touching down on Moon surface"},
-            {"time": "На Луне", "speaker": c2, "voice_style": "girl", "text": f"Ура, мы прилунились! Делаем первый шаг по Луне — это невероятно!",
-             "char_desc": "two 2d cartoon astronauts in spacesuits", "bg_desc": "2d cartoon Moon surface with starry black sky",
-             "frame1": "opening rocket hatch on the Moon", "frame2": "jumping happily in low lunar gravity", "frame3": "planting a flag and waving at Earth"}
+            {"time": "Старт с Земли", "speaker": c1, "voice_style": "active_boy", "key_object": "bright rocket on launchpad",
+             "text": f"{c2}, двигатели прогреты! Три, два, один — отправляемся в уникальное космическое путешествие!",
+             "char_desc": "two 2d cartoon astronauts in spacesuits", "bg_desc": f"2d cartoon launchpad on Earth, {ang}",
+             "frame1": "inside rocket cockpit pressing launch button", "frame2": "rocket blasting off with bright fire", "frame3": "rocket soaring high into clouds"},
+            {"time": "Открытый космос", "speaker": c2, "voice_style": "girl", "key_object": "glowing stars and nebula",
+             "text": f"Посмотри в иллюминатор, {c1}! Вокруг тысячи звёзд, а наша Земля светится вдали!",
+             "char_desc": "two 2d cartoon astronauts in spacesuits", "bg_desc": f"deep outer space with glowing stars, {ang}",
+             "frame1": "looking out rocket window in amazement", "frame2": "floating happily in zero gravity", "frame3": "pointing at distant galaxies"},
+            {"time": "Подлёт к Луне", "speaker": c1, "voice_style": "deep_boy", "key_object": "beautiful detailed cratered Moon",
+             "text": f"Вижу огромную красивую Луну прямо по курсу! Включаю мягкую посадку!",
+             "char_desc": "two 2d cartoon astronauts in spacesuits", "bg_desc": f"giant detailed cratered Moon in 2d cartoon style, {ang}",
+             "frame1": "steering rocket controls towards the Moon", "frame2": "rocket descending slowly toward craters", "frame3": "landing legs touching down on Moon"},
+            {"time": "На Луне", "speaker": c2, "voice_style": "girl", "key_object": "beautiful detailed cratered Moon",
+             "text": f"Мы на Луне! Каждый прыжок здесь словно полёт в невесомости!",
+             "char_desc": "two 2d cartoon astronauts in spacesuits", "bg_desc": f"2d cartoon Moon surface with starry sky, {ang}",
+             "frame1": "opening rocket hatch on the Moon", "frame2": "jumping high in low lunar gravity", "frame3": "planting a flag and waving"}
         ], c1, c2
     clean = re.sub(r"(?:сделай\s+2[дd]\s+анимаци[юя]|сделай\s+видео|тема\s*:|сюжет\s*:)", " ", topic_text, flags=re.I).strip()
     return [
-        {"time": "Начало", "speaker": c1, "voice_style": "active_boy", "text": f"{c2}, посмотри, что начинается! {clean[:60]}!",
-         "char_desc": "two expressive 2d cartoon characters", "bg_desc": "vibrant detailed 2d cartoon scene",
+        {"time": "Начало", "speaker": c1, "voice_style": "active_boy", "key_object": clean[:30], "text": f"{c2}, смотри, что начинается! {clean[:60]}!",
+         "char_desc": "two expressive 2d cartoon characters", "bg_desc": f"vibrant detailed 2d cartoon scene, {ang}",
          "frame1": "standing excited and pointing", "frame2": "stepping forward into action", "frame3": "smiling ready to start"},
-        {"time": "Развитие", "speaker": c2, "voice_style": "girl", "text": f"Не отставай! Всё развивается прямо на наших глазах!",
-         "char_desc": "two expressive 2d cartoon characters", "bg_desc": "vibrant detailed 2d cartoon scene",
+        {"time": "Развитие", "speaker": c2, "voice_style": "girl", "key_object": clean[:30], "text": f"Не отставай! Всё развивается прямо на наших глазах!",
+         "char_desc": "two expressive 2d cartoon characters", "bg_desc": f"vibrant detailed 2d cartoon scene, {ang}",
          "frame1": "running into the scene", "frame2": "actively doing the main action", "frame3": "surprised by what happens"},
-        {"time": "Финал", "speaker": c1, "voice_style": "narrator", "text": f"Отлично справились, {c2}! Это было потрясающе!",
-         "char_desc": "two expressive 2d cartoon characters", "bg_desc": "vibrant detailed 2d cartoon scene",
+        {"time": "Финал", "speaker": c1, "voice_style": "narrator", "key_object": clean[:30], "text": f"Отлично справились, {c2}! Это было потрясающе!",
+         "char_desc": "two expressive 2d cartoon characters", "bg_desc": f"vibrant detailed 2d cartoon scene, {ang}",
          "frame1": "completing the task", "frame2": "celebrating together", "frame3": "happy waving finale"}
     ], c1, c2
 
-@st.cache_resource
-def load_silero_tts():
+SILERO_CACHE = {"model": None, "loading": False}
+def _bg_load_silero():
+    if SILERO_CACHE["loading"] or SILERO_CACHE["model"] is not None: return
+    SILERO_CACHE["loading"] = True
     try:
         import torch
-        model, _ = torch.hub.load(repo_or_dir="snakers4/silero-models", model="silero_tts", language="ru", speaker="v4_ru")
-        model.to(torch.device("cpu"))
-        return model
-    except Exception: return None
+        m, _ = torch.hub.load(repo_or_dir="snakers4/silero-models", model="silero_tts", language="ru", speaker="v4_ru")
+        m.to(torch.device("cpu"))
+        SILERO_CACHE["model"] = m
+    except Exception: pass
+    finally: SILERO_CACHE["loading"] = False
+
+threading.Thread(target=_bg_load_silero, daemon=True).start()
 
 def make_reference_voice(text, voice_style, is_girl, out):
-    silero = load_silero_tts()
+    silero = SILERO_CACHE.get("model")
     if silero is not None:
         try:
             if is_girl or voice_style == "girl": sp, af = "baya", "atempo=1.04"
@@ -139,52 +152,49 @@ def make_reference_voice(text, voice_style, is_girl, out):
     from gtts import gTTS
     gTTS(text=text, lang="ru").save(out)
 
-def find_or_save_sketch(tags_text, pose_desc, seed, out_path):
+def find_or_save_sketch(tags_text, pose_desc, seed, out_path, key_obj=""):
     W, H = 720, 1280
-    words = set(re.findall(r"[а-яёa-z]{4,}", (tags_text + " " + pose_desc).lower()))
+    words = set(re.findall(r"[а-яёa-z]{4,}", (tags_text + " " + key_obj).lower()))
     bank = []
     if os.path.exists(SKETCH_INDEX):
         try: bank = json.load(open(SKETCH_INDEX, encoding="utf-8"))
         except Exception: bank = []
 
-    best_path, best_score = None, 0
+    best_item, best_score = None, 0
     for item in bank:
-        if os.path.exists(item.get("file", "")):
-            overlap = len(words & set(item.get("words", [])))
-            if overlap > best_score and overlap >= 3:
-                best_score, best_path = overlap, item["file"]
+        overlap = len(words & set(item.get("words", [])))
+        if overlap > best_score and overlap >= 2:
+            best_score, best_item = overlap, item
 
-    if best_path and random.random() < 0.65:
-        Image.open(best_path).convert("RGB").resize((W, H), Image.LANCZOS).save(out_path, quality=95)
-        return True, True
-
+    # Берём не саму старую картинку точь-в-точь, а её стиль и лучший визуальный образ как вдохновение
+    style_ref = f", inspired by aesthetic and colors of {best_item['key_obj']}" if (best_item and best_item.get("key_obj")) else ""
+    unique_salt = random.randint(1, 999999)
     prompt = (
         f"2D flat vector cartoon animation still, bold clean black ink outlines, cel-shaded vibrant colors, "
-        f"modern YouTube 2D storytime animation style, {tags_text}, {pose_desc}, "
-        f"expressive face, rich detailed 2D art, NO 3D, NO photorealism, vertical 9:16, no text"
+        f"modern YouTube 2D storytime animation style, {tags_text}, {pose_desc}{style_ref}, "
+        f"fresh unique composition #{unique_salt}, expressive face, rich detailed 2D art, NO 3D, NO photorealism, vertical 9:16, no text"
     )
     enc = urllib.parse.quote(prompt)
     urls = [
-        "https://" + f"image.pollinations.ai/prompt/{enc}?width=768&height=1344&nologo=true&model=flux&seed={seed}",
-        "https://" + f"image.pollinations.ai/prompt/{enc}?width=768&height=1344&nologo=true&model=turbo&seed={seed}"
+        "https://" + f"image.pollinations.ai/prompt/{enc}?width=768&height=1344&nologo=true&model=flux&seed={seed + unique_salt}",
+        "https://" + f"image.pollinations.ai/prompt/{enc}?width=768&height=1344&nologo=true&model=turbo&seed={seed + unique_salt}"
     ]
     for url in urls:
-        for _ in range(1):
-            try:
-                r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=45)
-                if r.status_code == 200 and len(r.content) > 8000:
-                    with open(out_path, "wb") as f: f.write(r.content)
-                    im = Image.open(out_path).convert("RGB").resize((W, H), Image.LANCZOS)
-                    im.save(out_path, quality=95)
-                    sk_file = os.path.join(SKETCH_DIR, f"sk_{int(time.time()*1000)}_{random.randint(10,99)}.jpg")
-                    im.save(sk_file, quality=88)
-                    bank.append({"file": sk_file, "words": list(words)[:25]})
-                    if len(bank) > 80:
-                        old = bank.pop(0)
-                        if os.path.exists(old["file"]): os.remove(old["file"])
-                    json.dump(bank, open(SKETCH_INDEX, "w", encoding="utf-8"), ensure_ascii=False)
-                    return True, False
-            except Exception: time.sleep(1)
+        try:
+            r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=35)
+            if r.status_code == 200 and len(r.content) > 8000:
+                with open(out_path, "wb") as f: f.write(r.content)
+                im = Image.open(out_path).convert("RGB").resize((W, H), Image.LANCZOS)
+                im.save(out_path, quality=95)
+                sk_file = os.path.join(SKETCH_DIR, f"sk_{int(time.monotonic()*1000)}_{random.randint(10,99)}.jpg")
+                im.save(sk_file, quality=90)
+                bank.append({"file": sk_file, "words": list(words)[:25], "key_obj": key_obj or pose_desc[:40]})
+                if len(bank) > 100:
+                    old = bank.pop(0)
+                    if os.path.exists(old["file"]): os.remove(old["file"])
+                json.dump(bank, open(SKETCH_INDEX, "w", encoding="utf-8"), ensure_ascii=False)
+                return True, bool(style_ref)
+        except Exception: time.sleep(1)
     return False, False
 
 def create_hud_overlay(out_path, time_label, speaker, subtitle, is_girl):
@@ -260,7 +270,7 @@ def render_video_pipeline(topic_text, uid, prev_scenes=None, is_edit=False, prog
                 fp = f"act_{uid}_{i}_{f_idx}.png"
                 files.append(fp)
                 if progress_cb: progress_cb(i, tot, done_micro, total_micro, t_lbl, f"{act_names[f_idx]} ({f_idx+1}/3 фазы)...")
-                ok, from_sketch = find_or_save_sketch(tags_ctx, pose, base_seed + i, fp)
+                ok, from_sketch = find_or_save_sketch(tags_ctx, pose, base_seed + i, fp, sc.get("key_object", ""))
                 done_micro += 1
                 if not ok:
                     if frame_paths: Image.open(frame_paths[-1]).save(fp)
@@ -358,12 +368,12 @@ def start_telegram_bot():
                     def worker():
                         with GEN_LOCK:
                             video_file = None
-                            t_start = time.time()
+                            t_start = time.monotonic()
                             state = {"head": "📝 Пишу сценарий...", "det": "Анализирую тему, сюжет и распределяю роли...", "rem": init_sec, "done": False, "last_text": ""}
 
                             def push_status():
                                 if sess["ctrl"]["paused"] or state["done"]: return
-                                el_i = int(time.time() - t_start)
+                                el_i = int(time.monotonic() - t_start)
                                 rem = max(5, state["rem"])
                                 txt = f"{state['head']}\n⏱ Прошло: {el_i // 60} мин {el_i % 60} сек | ⏳ Осталось: ~{rem // 60} мин {rem % 60} сек\n\n<i>{html.escape(state['det'])}</i>"
                                 if txt == state["last_text"]: return
@@ -385,7 +395,7 @@ def start_telegram_bot():
                             try:
                                 def on_step(*args):
                                     cur, tot, done_m, total_m, t_lbl, detail_txt = args[:6] if len(args) >= 6 else (args[0], args[1], args[0], args[1], args[2], args[3] if len(args) > 3 else "")
-                                    elapsed = time.time() - t_start
+                                    elapsed = time.monotonic() - t_start
                                     rate = (elapsed / done_m) if done_m >= 1 else get_avg_step_time()
                                     state["rem"] = int(max(1, total_m - done_m) * rate)
                                     state["head"] = "📝 Пишу сценарий..." if cur == 0 else f"🎨 Анимирую сцену {cur} из {tot} ({html.escape(str(t_lbl))})..."
@@ -395,7 +405,7 @@ def start_telegram_bot():
                                 res = render_video_pipeline(prompt_text, cid, sess["scenes"], is_edit, on_step, sess["ctrl"])
                                 state["done"] = True
                                 video_file, sess["scenes"] = res[0], res[1]
-                                total_el = time.time() - t_start
+                                total_el = time.monotonic() - t_start
                                 if len(res) > 2 and res[2] > 0 and total_el > 10: save_avg_step_time(total_el / res[2])
                                 try: bot.edit_message_text("📤 Сборка 24 FPS завершена! Отправляю видео...", cid, st_msg.message_id)
                                 except Exception: pass
