@@ -54,28 +54,23 @@ def extract_characters(text):
     return random.choice(BOY_NAMES), random.choice(GIRL_NAMES)
 
 def make_reference_voice(text, voice_style, is_girl, out):
-    silero = get_silero_model()
-    if silero is not None:
-        try:
-            if is_girl or voice_style == "girl": sp, af = "baya", "atempo=1.03"
-            elif voice_style == "deep_boy": sp, af = "aidar", "asetrate=48000*0.95,aresample=48000,atempo=1.03"
-            elif voice_style == "narrator": sp, af = "eugene", "atempo=1.02"
-            else: sp, af = "aidar", "asetrate=48000*1.03,aresample=48000,atempo=1.02"
-            wav_tmp = out + "_sil.wav"
-            silero.save_wav(text=text, speaker=sp, sample_rate=48000, audio_path=wav_tmp)
-            if os.path.exists(wav_tmp) and os.path.getsize(wav_tmp) > 500:
-                subprocess.run(["ffmpeg", "-y", "-i", wav_tmp, "-af", af, "-c:a", "libmp3lame", "-q:a", "2", out], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                os.remove(wav_tmp)
-                if os.path.exists(out) and os.path.getsize(out) > 200: return
-        except Exception: pass
-
-    # Полностью локальный резерв без сетевых запросов и банов по IP
     raw_wav = out + "_esp.wav"
-    pitch = "68" if (is_girl or voice_style == "girl") else ("35" if voice_style == "deep_boy" else "45")
-    subprocess.run(["espeak-ng", "-v", "ru", "-s", "155", "-p", pitch, "-w", raw_wav, text], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    if os.path.exists(raw_wav) and os.path.getsize(raw_wav) > 200:
-        subprocess.run(["ffmpeg", "-y", "-i", raw_wav, "-c:a", "libmp3lame", "-q:a", "2", out], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if is_girl or voice_style == "girl":
+        pitch, speed, af = "72", "158", "asetrate=22050*1.08,aresample=44100,atempo=0.95"
+    elif voice_style == "deep_boy":
+        pitch, speed, af = "32", "148", "asetrate=22050*0.92,aresample=44100,atempo=1.06"
+    elif voice_style == "narrator":
+        pitch, speed, af = "42", "155", "aresample=44100,atempo=1.0"
+    else:
+        pitch, speed, af = "50", "162", "asetrate=22050*1.03,aresample=44100,atempo=1.0"
+
+    subprocess.run(["espeak-ng", "-v", "ru", "-s", speed, "-p", pitch, "-w", raw_wav, text], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if os.path.exists(raw_wav) and os.path.getsize(raw_wav) > 100:
+        subprocess.run(["ffmpeg", "-y", "-i", raw_wav, "-af", af, "-c:a", "libmp3lame", "-q:a", "2", out], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         os.remove(raw_wav)
+    else:
+        from gtts import gTTS
+        gTTS(text=text, lang="ru").save(out)
 
 def build_script(topic_text, prev_scenes=None, is_edit=False):
     c1, c2 = extract_characters(topic_text)
@@ -309,9 +304,11 @@ def render_video_pipeline(topic_text, uid, prev_scenes=None, is_edit=False, prog
             done_micro += 1
 
         wait_if_paused(ctrl_dict)
-        if progress_cb: progress_cb(tot, tot, done_micro, total_micro, "Финал", "Выполняю финальный рендер 24 FPS...")
+        total_vid_dur = sum(c.duration for c in clips)
+        if progress_cb: progress_cb(tot, tot, total_vid_dur, total_vid_dur, "Финал", f"Рендерю {int(total_vid_dur)} сек видео в 24 FPS...")
         concatenate_videoclips(clips, method="compose").write_videofile(out, fps=24, codec="libx264", audio_codec="aac", logger=None)
-        return out, scenes, total_micro
+        total_vid_dur = sum(c.duration for c in clips)
+        return out, scenes, total_vid_dur
     finally:
         for c in clips:
             try: c.close()
@@ -321,7 +318,7 @@ def render_video_pipeline(topic_text, uid, prev_scenes=None, is_edit=False, prog
 
 @st.cache_resource
 def start_telegram_bot():
-    threading.Thread(target=get_silero_model, daemon=True).start()
+    
     def _run_poll():
         while True:
             try:
@@ -401,10 +398,8 @@ def start_telegram_bot():
                             def ticker():
                                 while not state["done"] and not sess["ctrl"]["abort"]:
                                     time.sleep(1.1)
-                                    if state["finalizing"]:
-                                        if state["rem"] > 0: state["rem"] -= 1
-                                    else:
-                                        state["rem"] = (state["rem"] - 1) if state["rem"] > 2 else (state["rem"] + 8)
+                                    if state["rem"] > 0:
+                                        state["rem"] -= 1
                                     push_status()
 
                             threading.Thread(target=ticker, daemon=True).start()
@@ -415,13 +410,14 @@ def start_telegram_bot():
                                     elapsed = time.monotonic() - t_start
                                     if str(t_lbl) == "Финал":
                                         state["finalizing"] = True
-                                        state["rem"] = 6
-                                        state["head"] = f"🎬 Финальный рендер всех {tot} сцен в 24 FPS..."
+                                        spd = get_avg_step_time() if get_avg_step_time() < 3.5 else 1.8
+                                        state["rem"] = max(4, int(done_m * spd))
+                                        state["head"] = f"🎬 Сборка всех {tot} сцен в 24 FPS..."
                                     elif cur == 0:
                                         state["head"] = "📝 Пишу сценарий..."
                                     else:
-                                        rate = (elapsed / done_m) if done_m >= 1 else get_avg_step_time()
-                                        state["rem"] = max(2, int((total_m - done_m) * rate + 5))
+                                        spd = get_avg_step_time() if get_avg_step_time() < 3.5 else 1.8
+                                        state["rem"] = max(5, int(tot * 4.5 * spd) + (tot - cur))
                                         state["head"] = f"🎨 Сцена {cur} из {tot} ({html.escape(str(t_lbl))})..."
                                     state["det"] = str(detail_txt)
                                     push_status()
