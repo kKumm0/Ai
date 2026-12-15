@@ -303,7 +303,7 @@ def make_animated_2d_clip(sc, dur, c1, c2, mouth_env):
                 d.ellipse([175, 745, 645, 965], fill=(238, 198, 132), outline=(65, 45, 30), width=6)
                 d.ellipse([195, 760, 625, 950], fill=(246, 214, 156))
                 sr_w, sr_h = int(195 * prog_s), int(85 * prog_s)
-                if sr_w > 10:
+                if sr_w > 28 and sr_h > 15:
                     d.ellipse([410 - sr_w, 855 - sr_h, 410 + sr_w, 855 + sr_h], fill=(210, 48, 42))
                     d.arc([410 - sr_w + 15, 855 - sr_h + 10, 410 + sr_w - 15, 855 + sr_h - 10], start=190, end=270, fill=(245, 110, 100), width=4)
                 lx = int(410 + math.cos(t * 7.0) * 110)
