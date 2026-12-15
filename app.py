@@ -117,16 +117,16 @@ def build_script(topic_text, prev_scenes=None, is_edit=False):
     ], c1, c2
 def generate_base_art(art_prompt, out_path):
     W, H = 720, 1280
-    style_boost = (
-        f"{art_prompt}, professional 2d cartoon animation still, bold clean ink outlines, "
-        "cel shaded coloring, rich detailed textured background, cinematic lighting, "
-        "expressive cartoon characters, high detail, vertical 9:16, no text, no watermarks"
+    strict_2d = (
+        f"{art_prompt}, strictly 2d flat vector cartoon animation frame, bold clean black ink outlines, "
+        "flat cel-shaded colors, modern 2D YouTube storytime animation style, rich detailed 2D background, "
+        "expressive 2D cartoon characters, NO 3D, NO CGI, NO photorealism, vertical 9:16, no text"
     )
-    enc = urllib.parse.quote(style_boost)
+    enc = urllib.parse.quote(strict_2d)
     seed = random.randint(100, 999999)
     urls = [
         "https://" + f"image.pollinations.ai/prompt/{enc}?width=768&height=1344&nologo=true&model=flux&seed={seed}",
-        "https://" + f"image.pollinations.ai/prompt/{enc}?width=768&height=1344&nologo=true&model=turbo&seed={seed+7}"
+        "https://" + f"image.pollinations.ai/prompt/{enc}?width=768&height=1344&nologo=true&model=turbo&seed={seed+5}"
     ]
     for url in urls:
         for _ in range(2):
@@ -135,13 +135,6 @@ def generate_base_art(art_prompt, out_path):
                 if r.status_code == 200 and len(r.content) > 8000:
                     with open(out_path, "wb") as f: f.write(r.content)
                     im = Image.open(out_path).convert("RGB").resize((820, 1456), Image.LANCZOS)
-                    # Добавляем мягкую текстуру и глубину цвета
-                    vig = Image.new("RGBA", im.size, (0, 0, 0, 0))
-                    dv = ImageDraw.Draw(vig)
-                    for step in range(40):
-                        alpha = int(110 * (step / 40) ** 2)
-                        dv.rectangle([step*4, step*6, im.width - step*4, im.height - step*6], outline=(0, 0, 0, alpha), width=5)
-                    im = Image.alpha_composite(im.convert("RGBA"), vig).convert("RGB")
                     im.save(out_path, quality=95)
                     return True
             except Exception:
@@ -178,27 +171,50 @@ def create_hud_overlay(out_path, time_label, speaker, subtitle, is_girl):
         y += 46
     ov.save(out_path)
 
+@st.cache_resource
+def load_silero_tts():
+    try:
+        import torch
+        model, _ = torch.hub.load(repo_or_dir="snakers4/silero-models", model="silero_tts", language="ru", speaker="v4_ru")
+        model.to(torch.device("cpu"))
+        return model
+    except Exception:
+        return None
+
 def make_human_voice(text, speaker_name, is_girl, out):
-    pool = GIRL_VOICES if is_girl else BOY_VOICES
-    idx = sum(ord(ch) for ch in speaker_name) % len(pool)
-    v_name, rate, pitch = pool[idx]
-    for candidate in [(v_name, "+12%", pitch), (pool[0][0], "+10%", "+0Hz")]:
+    # 1. Пробуем локальную нейросеть Silero TTS v4 (живые человеческие голоса без искажений)
+    silero = load_silero_tts()
+    if silero is not None:
         try:
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-            comm = edge_tts.Communicate(text, candidate[0], rate=candidate[1], pitch=candidate[2])
-            loop.run_until_complete(comm.save(out))
-            loop.close()
-            if os.path.exists(out) and os.path.getsize(out) > 150:
-                return
+            female_speakers = ["baya", "kseniya", "xenia"]
+            male_speakers = ["aidar", "eugene"]
+            pool = female_speakers if is_girl else male_speakers
+            sp = pool[sum(ord(c) for c in speaker_name) % len(pool)]
+            wav_tmp = out + "_silero.wav"
+            silero.save_wav(text=text, speaker=sp, sample_rate=48000, audio_path=wav_tmp)
+            if os.path.exists(wav_tmp) and os.path.getsize(wav_tmp) > 500:
+                subprocess.run(["ffmpeg", "-y", "-i", wav_tmp, "-c:a", "libmp3lame", "-q:a", "2", out], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                os.remove(wav_tmp)
+                if os.path.exists(out) and os.path.getsize(out) > 200:
+                    return
         except Exception:
             pass
+
+    # 2. Запасной вариант: Edge TTS (чистые нейроголоса без искажений)
+    try:
+        v_name = "ru-RU-SvetlanaNeural" if is_girl else "ru-RU-DmitryNeural"
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        loop.run_until_complete(edge_tts.Communicate(text, v_name, rate="+8%").save(out))
+        loop.close()
+        if os.path.exists(out) and os.path.getsize(out) > 150:
+            return
+    except Exception:
+        pass
+
+    # 3. Чистый Google TTS без роботизированного фильтра
     from gtts import gTTS
-    raw = out + "_raw.mp3"
-    gTTS(text=text, lang="ru").save(raw)
-    af = "asetrate=24000*1.18,aresample=24000,atempo=0.96" if is_girl else "asetrate=24000*0.86,aresample=24000,atempo=1.18"
-    subprocess.run(["ffmpeg", "-y", "-i", raw, "-af", af, out], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    if os.path.exists(raw): os.remove(raw)
+    gTTS(text=text, lang="ru").save(out)
 
 def render_video_pipeline(topic_text, uid, prev_scenes=None, is_edit=False, progress_cb=None):
     from moviepy.editor import CompositeVideoClip
@@ -214,7 +230,7 @@ def render_video_pipeline(topic_text, uid, prev_scenes=None, is_edit=False, prog
             files += [base_p, hud_p, au]
             spk = sc.get("speaker", c1)
             is_girl = is_female_name(spk, sc.get("gender", ""))
-            ok = generate_base_art(sc.get("art_prompt", "2d cartoon animation scene"), base_p)
+            ok = generate_base_art(sc.get("art_prompt", "2d flat vector cartoon scene"), base_p)
             if not ok:
                 Image.new("RGB", (820, 1456), (40, 70, 130)).save(base_p)
 
@@ -223,7 +239,6 @@ def render_video_pipeline(topic_text, uid, prev_scenes=None, is_edit=False, prog
             ac = AudioFileClip(au)
             dur = ac.duration + 0.25
 
-            # Плавное 24 FPS движение камеры (чередование наезда и отъезда)
             zoom_in = (i % 2 == 1)
             bg_clip = ImageClip(base_p).set_duration(dur)
             if zoom_in:
@@ -255,7 +270,7 @@ def start_telegram_bot():
 
                 @bot.message_handler(commands=["start"])
                 def start_cmd(m):
-                    bot.reply_to(m, "Привет! Напиши любую тему, рецепт, ситуацию или сюжет — сделаю качественный 2D-мультфильм с плавной камерой, текстурами и живыми голосами!")
+                    bot.reply_to(m, "Привет! Напиши любую тему, рецепт, ситуацию или сюжет — нарисую профессиональный 2D-мультфильм с живыми голосами!")
 
                 @bot.message_handler(content_types=["text", "video", "photo", "document"])
                 def handle_any(m):
@@ -270,7 +285,7 @@ def start_telegram_bot():
                     has_edit = any(w in low for w in ("измени", "измини", "исправь", "испарвь", "поменяй", "переделай", "добавь", "убери"))
                     is_edit = bool(sess["scenes"]) and (has_edit or not has_new)
 
-                    mode_txt = "✏️ Переделываю ролик по твоим правкам..." if is_edit else "🤔 Пишу сценарий и прорабатываю сцены..."
+                    mode_txt = "✏️ Переделываю ролик по твоим правкам..." if is_edit else "🤔 Пишу сценарий и прорабатываю 2D-сцены..."
                     st_msg = bot.reply_to(m, f"{mode_txt}\n⏳ Примерное время создания: ~50–65 сек.")
 
                     if GEN_LOCK.locked():
@@ -284,7 +299,7 @@ def start_telegram_bot():
                                 elapsed = time.time() - t_start
                                 avg_s = max(9.0, elapsed / max(1, cur - 1)) if cur > 1 else 11.0
                                 rem = int((tot - cur + 1) * avg_s)
-                                try: bot.edit_message_text(f"🎨 Рисую и анимирую сцену {cur} из {tot} ({t_lbl})...\n⏳ Осталось примерно {rem} сек.", cid, st_msg.message_id)
+                                try: bot.edit_message_text(f"🎨 Рисую и анимирую 2D-сцену {cur} из {tot} ({t_lbl})...\n⏳ Осталось примерно {rem} сек.", cid, st_msg.message_id)
                                 except Exception: pass
                             video_file, new_scenes = render_video_pipeline(prompt_text, cid, sess["scenes"], is_edit, on_step)
                             sess["scenes"] = new_scenes

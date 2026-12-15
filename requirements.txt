@@ -6,3 +6,5 @@ imageio-ffmpeg
 requests
 pyTelegramBotAPI
 gTTS
+omegaconf
+torch
