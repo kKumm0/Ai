@@ -308,3 +308,179 @@ def start_telegram_bot():
 
 start_telegram_bot()
 st.info("Бот @VideoAI_free работает 24/7 в Telegram.")
+def wait_if_paused(ctrl_dict):
+    while ctrl_dict.get("paused", False) and not ctrl_dict.get("abort", False):
+        time.sleep(0.5)
+    if ctrl_dict.get("abort", False):
+        raise RuntimeError("ABORTED_BY_NEW_TASK")
+
+def render_video_pipeline(topic_text, uid, prev_scenes=None, is_edit=False, progress_cb=None, ctrl_dict=None):
+    if ctrl_dict is None: ctrl_dict = {"paused": False, "abort": False}
+    files, clips = [], []
+    out = f"video_{uid}.mp4"
+    W, H = 720, 1280
+    base_seed = random.randint(1000, 900000)
+    try:
+        wait_if_paused(ctrl_dict)
+        scenes, c1, c2 = build_script(topic_text, prev_scenes, is_edit)
+        tot = len(scenes)
+        for i, sc in enumerate(scenes, 1):
+            wait_if_paused(ctrl_dict)
+            if progress_cb: progress_cb(i, tot, sc.get("time", ""), "Подготавливаю плашки и субтитры сцены...")
+            hud_p, au = f"hud_{uid}_{i}.png", f"a_{uid}_{i}.mp3"
+            files += [hud_p, au]
+            spk = sc.get("speaker", c1)
+            v_style = sc.get("voice_style", "active_boy")
+            is_girl = is_female_name(spk, sc.get("gender", "")) or (v_style == "girl")
+
+            create_hud_overlay(hud_p, sc.get("time", ""), spk, sc["text"], is_girl)
+            if progress_cb: progress_cb(i, tot, sc.get("time", ""), f"Озвучиваю живым голосом реплику: «{sc['text'][:42]}...»")
+            make_reference_voice(sc["text"], v_style, is_girl, au)
+            ac = AudioFileClip(au)
+            dur = ac.duration + 0.25
+
+            poses = [sc.get("frame1", "starting action"), sc.get("frame2", "mid action"), sc.get("frame3", "finishing action")]
+            act_names = ["Отрисовываю стартовую позу", "Дорисовываю основное движение", "Прорисовываю финальную фазу действия"]
+            frame_paths = []
+            tags_ctx = f"{topic_text} {sc.get('char_desc', '')} {sc.get('bg_desc', '')}"
+
+            for f_idx, pose in enumerate(poses):
+                wait_if_paused(ctrl_dict)
+                fp = f"act_{uid}_{i}_{f_idx}.png"
+                files.append(fp)
+                if progress_cb:
+                    progress_cb(i, tot, sc.get("time", ""), f"{act_names[f_idx]} ({f_idx+1}/3 фазы): {sc.get('text', '')[:38]}...")
+                ok, from_sketch = find_or_save_sketch(tags_ctx, pose, base_seed + i, fp)
+                if from_sketch and progress_cb:
+                    progress_cb(i, tot, sc.get("time", ""), f"Взял подходящую заготовку из моих зарисовок и адаптирую ({f_idx+1}/3)...")
+                if not ok:
+                    if frame_paths: Image.open(frame_paths[-1]).save(fp)
+                    else: Image.new("RGB", (W, H), (45, 75, 130)).save(fp)
+                frame_paths.append(fp)
+
+            wait_if_paused(ctrl_dict)
+            if progress_cb: progress_cb(i, tot, sc.get("time", ""), "Склеиваю 3 фазы движения и накладываю звук...")
+            part_dur = dur / 3.0
+            cf = min(0.22, part_dur * 0.3)
+            c_f1 = ImageClip(frame_paths[0]).set_duration(part_dur + cf)
+            c_f2 = ImageClip(frame_paths[1]).set_duration(part_dur + cf).crossfadein(cf)
+            c_f3 = ImageClip(frame_paths[2]).set_duration(part_dur + cf).crossfadein(cf)
+            anim_bg = concatenate_videoclips([c_f1, c_f2, c_f3], padding=-cf, method="compose").set_duration(dur)
+
+            hud_clip = ImageClip(hud_p).set_duration(dur)
+            scene_clip = CompositeVideoClip([anim_bg, hud_clip], size=(W, H)).set_duration(dur).set_audio(ac)
+            clips.append(scene_clip)
+            import gc; gc.collect()
+
+        wait_if_paused(ctrl_dict)
+        concatenate_videoclips(clips, method="compose").write_videofile(out, fps=24, codec="libx264", audio_codec="aac", logger=None)
+        return out, scenes
+    finally:
+        for c in clips:
+            try: c.close()
+            except: pass
+        for f in files:
+            if os.path.exists(f): os.remove(f)
+
+@st.cache_resource
+def start_telegram_bot():
+    def _run_poll():
+        while True:
+            try:
+                bot = telebot.TeleBot(TG_TOKEN)
+                sessions = {}
+
+                @bot.message_handler(commands=["start"])
+                def start_cmd(m):
+                    bot.reply_to(m, "Привет! Напиши тему, рецепт, ситуацию или сюжет — сделаю 2D-мультфильм! Во время работы можешь написать «Стоп» или «Продолжи».")
+
+                @bot.message_handler(content_types=["text", "video", "photo", "document"])
+                def handle_any(m):
+                    cid = m.chat.id
+                    sess = sessions.setdefault(cid, {"scenes": None, "ctrl": {"paused": False, "abort": False}, "working": False, "msg_id": None})
+                    prompt_text = (m.caption or m.text or "").strip()
+                    if not prompt_text:
+                        bot.reply_to(m, "Напиши текстом тему, рецепт, ситуацию или сюжет!")
+                        return
+
+                    low = prompt_text.lower()
+                    if any(w in low for w in ("стоп", "остановись", "останови", "пауза", "подожди")) and len(low.split()) <= 4:
+                        if sess["working"] and sess["msg_id"]:
+                            sess["ctrl"]["paused"] = True
+                            try: bot.edit_message_text("⏸ *Создание было приостановлено.*\n_Напиши «Продолжи», чтобы возобновить с этого же места._", cid, sess["msg_id"], parse_mode="Markdown")
+                            except Exception: pass
+                            try: bot.delete_message(cid, m.message_id)
+                            except Exception: pass
+                        return
+
+                    if any(w in low for w in ("продолжи", "продолжай", "возобнови", "дальше")) and len(low.split()) <= 4:
+                        if sess["working"] and sess["ctrl"]["paused"] and sess["msg_id"]:
+                            sess["ctrl"]["paused"] = False
+                            try: bot.edit_message_text("▶️ *Продолжаю создание проекта с того же момента...*", cid, sess["msg_id"], parse_mode="Markdown")
+                            except Exception: pass
+                            try: bot.delete_message(cid, m.message_id)
+                            except Exception: pass
+                        return
+
+                    if sess["working"]:
+                        sess["ctrl"]["abort"] = True
+                        sess["ctrl"]["paused"] = False
+                        time.sleep(1.2)
+
+                    sess["ctrl"] = {"paused": False, "abort": False}
+                    sess["working"] = True
+
+                    has_new = any(w in low for w in ("тема:", "тема ", "сюжет:", "сюжет ", "рецепт", "ситуац", "персонажи", "герои", "сделай 2д", "сделай видео", "сделай анимац"))
+                    has_edit = any(w in low for w in ("измени", "измини", "исправь", "испарвь", "поменяй", "переделай", "добавь", "убери"))
+                    is_edit = bool(sess["scenes"]) and (has_edit or not has_new)
+
+                    mode_txt = "✏️ Переделываю ролик по твоим правкам..." if is_edit else "🤔 Пишу сценарий и проверяю свои зарисовки..."
+                    st_msg = bot.reply_to(m, f"{mode_txt}\n⏳ Примерное время создания: ~2.5–3.5 мин (рисую по 3 фазы движения в высоком качестве).")
+                    sess["msg_id"] = st_msg.message_id
+
+                    def worker():
+                        with GEN_LOCK:
+                            video_file = None
+                            t_start = time.time()
+                            try:
+                                def on_step(cur, tot, t_lbl, detail_txt=""):
+                                    if sess["ctrl"]["paused"]: return
+                                    elapsed = time.time() - t_start
+                                    avg_s = (elapsed / (cur - 1)) if cur > 1 else 28.0
+                                    rem = int((tot - cur + 1) * avg_s + 15)
+                                    msg_body = f"🎨 Анимирую сцену {cur} из {tot} ({t_lbl} — 3 фазы)...\n⏳ Осталось примерно {rem // 60} мин {rem % 60} сек.\n\n_{detail_txt}_"
+                                    try: bot.edit_message_text(msg_body, cid, st_msg.message_id, parse_mode="Markdown")
+                                    except Exception: pass
+
+                                video_file, new_scenes = render_video_pipeline(prompt_text, cid, sess["scenes"], is_edit, on_step, sess["ctrl"])
+                                sess["scenes"] = new_scenes
+                                bot.edit_message_text("📤 Сборка 24 FPS завершена! Отправляю видео...", cid, st_msg.message_id)
+                                for _ in range(3):
+                                    try:
+                                        with open(video_file, "rb") as v:
+                                            bot.send_video(cid, v, timeout=120, caption="✅ Готово! Удачные элементы сохранены в мои зарисовки.\n\nСоздать ещё одно видео (напиши новую тему) или что-то изменить в этом (напиши «Измени...»)?")
+                                        break
+                                    except Exception:
+                                        time.sleep(4)
+                                bot.delete_message(cid, st_msg.message_id)
+                            except RuntimeError as re_err:
+                                if "ABORTED" not in str(re_err):
+                                    bot.edit_message_text(f"❌ Ошибка: {re_err}", cid, st_msg.message_id)
+                            except Exception as e:
+                                bot.edit_message_text(f"❌ Ошибка: {e}", cid, st_msg.message_id)
+                            finally:
+                                sess["working"] = False
+                                sess["msg_id"] = None
+                                if video_file and os.path.exists(video_file): os.remove(video_file)
+
+                    threading.Thread(target=worker, daemon=True).start()
+
+                bot.polling(none_stop=True, timeout=30)
+            except Exception:
+                time.sleep(3)
+
+    threading.Thread(target=_run_poll, daemon=True).start()
+    return True
+
+start_telegram_bot()
+st.info("Бот @VideoAI_free работает 24/7 в Telegram.")
