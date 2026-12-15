@@ -1,6 +1,7 @@
 import os, re, json, time, asyncio, textwrap, random, threading, subprocess, urllib.parse, requests, telebot, edge_tts
 import streamlit as st
 from PIL import Image, ImageDraw, ImageFont
+if not hasattr(Image, "ANTIALIAS"): Image.ANTIALIAS = Image.LANCZOS
 from moviepy.editor import ImageClip, AudioFileClip, concatenate_videoclips
 
 TG_TOKEN = "9038530092:AAE0qWBh9fKLDspa38_w_ObE1FYJ8YOm3pw"
