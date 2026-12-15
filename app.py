@@ -89,32 +89,19 @@ def build_script(topic_text, prev_scenes=None, is_edit=False):
     if is_edit and prev_scenes:
         for sc in prev_scenes: sc["text"] = f"{sc['text']} ({topic_text})"
         return prev_scenes, c1, c2
-
-    def detect_bg(text):
-        t = text.lower()
-        if any(w in t for w in ("нов", "год", "ёлк", "елк", "дед мороз", "снег", "подарк")): return "new_year"
-        if any(w in t for w in ("рожден", "торт", "праздник", "вечеринк", "шарик")): return "birthday"
-        if any(w in t for w in ("школ", "урок", "класс", "учител")): return "school"
-        if any(w in t for w in ("космос", "планет", "ракет", "луна", "звезд")): return "space"
-        if any(w in t for w in ("лес", "поход", "костер", "костёр", "палатк", "природ")): return "camp"
-        if any(w in t for w in ("дом", "комнат", "квартир", "кухн")): return "room"
-        return "street"
-    bg = detect_bg(topic_text)
-    t_low = topic_text.lower()
-    act = "run" if "бег" in t_low else ("happy" if bg in ("new_year", "birthday") else "talk")
+    t = topic_text.lower()
+    bg = "new_year" if any(w in t for w in ("нов", "год", "ёлк", "елк", "снег")) else ("birthday" if "рожден" in t else ("space" if "космос" in t else ("room" if "дом" in t else "street")))
+    act = "run" if "бег" in t else ("happy" if bg in ("new_year", "birthday") else "talk")
     clean = re.sub(r"^(?:сделай\s+2[дd]\s+анимаци[юя]|сделай\s+видео|тема|сюжет)[:\s-]*", "", topic_text, flags=re.I).strip()
-    parts = [p.strip() for p in re.split(r"[\n\.!?]+", clean) if len(p.strip()) > 3]
+    parts = [x.strip() for x in re.split(r"[\n\.!?]+", clean) if len(x.strip()) > 3]
     base = parts[0] if parts else clean
     detail = parts[1] if len(parts) > 1 else base
-
-    scenes = [
-        {"time": "Сцена 1", "bg": bg, "action": act, "speaker": c1, "text": f"Смотри, {c2}! У нас сегодня особая история: {base}."},
-        {"time": "Сцена 2", "bg": bg, "action": "run", "speaker": c2, "text": f"Давай скорее начинать! {detail} — всё развивается прямо на глазах!"},
-        {"time": "Сцена 3", "bg": bg, "action": "jump", "speaker": c1, "text": f"Ого, посмотри, как здорово получается! Продолжаем в том же духе, {c2}!"},
-        {"time": "Сцена 4", "bg": bg, "action": act, "speaker": c2, "text": f"Самый важный момент в нашей истории про {base.lower()} уже совсем близко!"},
-        {"time": "Финал", "bg": bg, "action": "happy", "speaker": c1, "text": f"Отлично справились, {c2}! Вот такая получилась история: {base}."}
-    ]
-    return scenes, c1, c2
+    return [
+        {"time": "Сцена 1", "bg": bg, "action": act, "speaker": c1, "text": f"Смотри, {c2}! Сегодня у нас история: {base}."},
+        {"time": "Сцена 2", "bg": bg, "action": "run", "speaker": c2, "text": f"Давай начинать! {detail} — всё происходит прямо сейчас!"},
+        {"time": "Сцена 3", "bg": bg, "action": "jump", "speaker": c1, "text": f"Как здорово получается! Продолжаем, {c2}!"},
+        {"time": "Финал", "bg": bg, "action": "happy", "speaker": c2, "text": f"Отлично справились, {c1}! Вот такая история: {base}."}
+    ], c1, c2
 
 def draw_frame(out_path, bg_type, action, time_label, speaker, subtitle, c1_name, c2_name, step_idx=0):
     W, H = 720, 1280
