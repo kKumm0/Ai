@@ -222,62 +222,60 @@ def render_video_pipeline(topic_text, uid, prev_scenes=None, is_edit=False, prog
 
 @st.cache_resource
 def start_telegram_bot():
-    bot = telebot.TeleBot(TG_TOKEN)
-    bot.remove_webhook()
-    sessions = {}
-
-    @bot.message_handler(commands=["start"])
-    def start_cmd(m):
-        bot.reply_to(m, "Привет! Опиши свою тему, сюжет или персонажей — я сразу начну создавать 2D-анимацию!")
-
-    @bot.message_handler(content_types=["text", "video", "photo", "document"])
-    def handle_any(m):
-        cid = m.chat.id
-        sess = sessions.setdefault(cid, {"scenes": None})
-        prompt_text = (m.caption or m.text or "").strip()
-        if not prompt_text:
-            bot.reply_to(m, "Напиши текстом тему, сюжет или имена персонажей!")
-            return
-
-        low = prompt_text.lower()
-        has_new = any(w in low for w in ("тема:", "тема ", "сюжет:", "сюжет ", "персонажи", "герои", "сделай 2д", "сделай видео", "сделай анимац"))
-        has_edit = any(w in low for w in ("измени", "измини", "исправь", "испарвь", "поменяй", "переделай", "добавь", "убери"))
-        is_edit = bool(sess["scenes"]) and (has_edit or not has_new)
-
-        mode_txt = "✏️ Вношу правки в прошлое видео..." if is_edit else "🤔 Думаю над твоим сюжетом и персонажами..."
-        st_msg = bot.reply_to(m, f"{mode_txt}\n⏳ Примерное время ожидания: ~35 сек.")
-
-        if GEN_LOCK.locked():
-            bot.edit_message_text(f"{mode_txt}\n⏳ Вы в очереди, старт через ~25 сек...", cid, st_msg.message_id)
-
-        with GEN_LOCK:
-            video_file = None
-            t_start = time.time()
-            try:
-                def on_step(cur, tot, t_lbl):
-                    elapsed = time.time() - t_start
-                    avg_s = max(5.0, elapsed / max(1, cur - 1)) if cur > 1 else 6.5
-                    rem = int((tot - cur + 1) * avg_s)
-                    try: bot.edit_message_text(f"🎨 Анимирую сцену {cur} из {tot} ({t_lbl})...\n⏳ Осталось примерно {rem} сек.", cid, st_msg.message_id)
-                    except Exception: pass
-                video_file, new_scenes = render_video_pipeline(prompt_text, cid, sess["scenes"], is_edit, on_step)
-                sess["scenes"] = new_scenes
-                bot.edit_message_text("📤 Почти готово! Отправляю видео...", cid, st_msg.message_id)
-                with open(video_file, "rb") as v:
-                    bot.send_video(cid, v, caption="✅ Готово!\n\nХочешь создать ещё одно видео (напиши новую тему или сюжет) или что-то изменить в этом (напиши «Измени...» или «Исправь...»)?")
-                bot.delete_message(cid, st_msg.message_id)
-            except Exception as e:
-                bot.edit_message_text(f"❌ Ошибка: {e}", cid, st_msg.message_id)
-            finally:
-                if video_file and os.path.exists(video_file): os.remove(video_file)
-
     def _run_poll():
-        import time
         while True:
             try:
+                bot = telebot.TeleBot(TG_TOKEN)
+                sessions = {}
+
+                @bot.message_handler(commands=["start"])
+                def start_cmd(m):
+                    bot.reply_to(m, "Привет! Напиши любую тему, сюжет и имена персонажей — я сразу сделаю 2D-анимацию!")
+
+                @bot.message_handler(content_types=["text", "video", "photo", "document"])
+                def handle_any(m):
+                    cid = m.chat.id
+                    sess = sessions.setdefault(cid, {"scenes": None})
+                    prompt_text = (m.caption or m.text or "").strip()
+                    if not prompt_text:
+                        bot.reply_to(m, "Напиши текстом тему, сюжет или имена персонажей!")
+                        return
+                    low = prompt_text.lower()
+                    has_new = any(w in low for w in ("тема:", "тема ", "сюжет:", "сюжет ", "персонажи", "герои", "сделай 2д", "сделай видео", "сделай анимац"))
+                    has_edit = any(w in low for w in ("измени", "измини", "исправь", "испарвь", "поменяй", "переделай", "добавь", "убери"))
+                    is_edit = bool(sess["scenes"]) and (has_edit or not has_new)
+
+                    mode_txt = "✏️ Вношу правки в прошлое видео..." if is_edit else "🤔 Думаю над твоим сюжетом и персонажами..."
+                    st_msg = bot.reply_to(m, f"{mode_txt}\n⏳ Примерное время ожидания: ~35 сек.")
+
+                    if GEN_LOCK.locked():
+                        bot.edit_message_text(f"{mode_txt}\n⏳ Вы в очереди, старт через ~25 сек...", cid, st_msg.message_id)
+
+                    with GEN_LOCK:
+                        video_file = None
+                        t_start = time.time()
+                        try:
+                            def on_step(cur, tot, t_lbl):
+                                elapsed = time.time() - t_start
+                                avg_s = max(5.0, elapsed / max(1, cur - 1)) if cur > 1 else 6.5
+                                rem = int((tot - cur + 1) * avg_s)
+                                try: bot.edit_message_text(f"🎨 Анимирую сцену {cur} из {tot} ({t_lbl})...\n⏳ Осталось примерно {rem} сек.", cid, st_msg.message_id)
+                                except Exception: pass
+                            video_file, new_scenes = render_video_pipeline(prompt_text, cid, sess["scenes"], is_edit, on_step)
+                            sess["scenes"] = new_scenes
+                            bot.edit_message_text("📤 Почти готово! Отправляю видео...", cid, st_msg.message_id)
+                            with open(video_file, "rb") as v:
+                                bot.send_video(cid, v, caption="✅ Готово!\n\nСоздать ещё одно видео (напиши новую тему или сюжет) или что-то изменить в этом (напиши «Измени...» или «Исправь...»)?")
+                            bot.delete_message(cid, st_msg.message_id)
+                        except Exception as e:
+                            bot.edit_message_text(f"❌ Ошибка: {e}", cid, st_msg.message_id)
+                        finally:
+                            if video_file and os.path.exists(video_file): os.remove(video_file)
+
                 bot.polling(none_stop=True, timeout=30)
             except Exception:
                 time.sleep(3)
+
     threading.Thread(target=_run_poll, daemon=True).start()
     return True
 
