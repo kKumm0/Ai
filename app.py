@@ -131,11 +131,18 @@ def draw_2d_scene(out_path, bg_type, time_label, speaker, subtitle):
     img.save(out_path)
 
 def make_voice(text, speaker, out):
-    v_name = "ru-RU-DmitryNeural" if "егор" in speaker.lower() else "ru-RU-SvetlanaNeural"
-    loop = asyncio.new_event_loop()
-    asyncio.set_event_loop(loop)
-    loop.run_until_complete(edge_tts.Communicate(text, v_name).save(out))
-    loop.close()
+    try:
+        v_name = "ru-RU-DmitryNeural" if "егор" in speaker.lower() else "ru-RU-SvetlanaNeural"
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        loop.run_until_complete(edge_tts.Communicate(text, v_name).save(out))
+        loop.close()
+        if os.path.exists(out) and os.path.getsize(out) > 100:
+            return
+    except Exception:
+        pass
+    from gtts import gTTS
+    gTTS(text=text, lang="ru").save(out)
 
 def render_video_pipeline(topic_text, uid, progress_cb=None):
     files, clips = [], []
