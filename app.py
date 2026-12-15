@@ -1,77 +1,64 @@
-import os, re, asyncio, textwrap, random, edge_tts
+import os, re, json, asyncio, textwrap, random, requests, edge_tts
 import streamlit as st
 from PIL import Image, ImageDraw, ImageFont
 from moviepy.editor import ImageClip, AudioFileClip, concatenate_videoclips
 
 st.set_page_config(page_title="2D Видео ИИ", page_icon="🎬")
-st.title("🎬 Генератор 2D-анимаций (без ключей)")
+st.title("🎬 Генератор 2D-анимаций")
+
+with st.expander("⚙️ Настройки ИИ-сценариста (чтобы понимал как Claude)"):
+    api_key = st.text_input("Бесплатный ключ Mistral AI (с console.mistral.ai) или оставь пустым:", type="password")
+    st.caption("С ключом нейросеть сама пишет уникальный сценарий с советами по выживанию под любую тему. Без ключа работает базовый шаблон.")
+
+def make_ai_script(topic_text, key):
+    sys_p = (
+        "Ты гениальный сценарист вертикальных 2D-анимаций (Shorts/TikTok) о выживании в стиле 'Что будет если...'. "
+        "Твоя задача — на 100% понять запрос пользователя, в каком бы свободном формате или с опечатками он ни был написан. "
+        "1. Если пользователь указал конкретные тайминги (например: 10 минут, 30, 1 час, 5, 10, 24 часа, 7 дней), "
+        "ОБЯЗАТЕЛЬНО сделай ровно столько сцен, строго в том же порядке и с теми же таймингами! "
+        "2. В каждой сцене персонажи (Егор и Лиза) должны давать РЕАЛЬНЫЕ, конкретные, практические советы по выживанию именно по заданной теме. "
+        "3. Для каждой сцены выбери фон из списка: 'room', 'meteor', 'city_fire', 'bunker', 'camp', 'day_camp' "
+        "и говорящего строго 'Егор' или 'Лиза'. "
+        "Верни СТРОГО валидный JSON-массив без markdown и лишних слов: "
+        '[{"time": "Через 10 минут", "bg": "room", "speaker": "Егор", "text": "Живая реплика на русском (2-3 предложения) с конкретным советом по выживанию"}]'
+    )
+    endpoint = "https://" + "api.mistral.ai/v1/chat/completions"
+    r = requests.post(
+        endpoint,
+        headers={"Authorization": f"Bearer {key.strip()}", "Content-Type": "application/json"},
+        json={
+            "model": "mistral-small-latest",
+            "temperature": 0.7,
+            "messages": [{"role": "system", "content": sys_p}, {"role": "user", "content": topic_text}]
+        },
+        timeout=45
+    )
+    r.raise_for_status()
+    raw = r.json()["choices"][0]["message"]["content"].strip()
+    return json.loads(raw[raw.find("["):raw.rfind("]")+1])
 
 def parse_script_offline(topic_text):
     lines = [l.strip() for l in topic_text.splitlines() if l.strip()]
-    theme = ""
-    for l in lines:
-        if l.lower().startswith("тема"):
-            theme = re.sub(r"^тема[:\s-]*", "", l, flags=re.I).strip()
-            break
-    if not theme and lines:
-        theme = re.sub(r"^сделай\s+2[дd]\s+анимаци[юя][:\s-]*", "", lines[0], flags=re.I).strip()
-
+    theme = lines[0] if lines else "Чрезвычайная ситуация"
     raw_nums = re.findall(r"(?:через\s+)?(\d+)(?:\s*(минут\w*|мин|час\w*|дн\w*|день))?", topic_text, flags=re.I)
-    timings = []
-    last_unit = "минут"
+    timings, last_unit = [], "минут"
     for num, unit in raw_nums:
-        if num == "2" and not unit:
-            continue
+        if num == "2" and not unit: continue
         if unit:
-            u_low = unit.lower()
-            if u_low.startswith("мин"): last_unit = "минут"
-            elif u_low.startswith("час"): last_unit = "часов"
-            elif u_low.startswith("д"): last_unit = "дней"
-        elif not timings:
-            continue
-        n_int = int(num)
-        u_word = last_unit
-        if last_unit == "минут":
-            u_word = "минуту" if n_int % 10 == 1 and n_int != 11 else ("минуты" if 2 <= n_int % 10 <= 4 and not 12 <= n_int <= 14 else "минут")
-        elif last_unit == "часов":
-            u_word = "час" if n_int % 10 == 1 and n_int != 11 else ("часа" if 2 <= n_int % 10 <= 4 and not 12 <= n_int <= 14 else "часов")
-        elif last_unit == "дней":
-            u_word = "день" if n_int % 10 == 1 and n_int != 11 else ("дня" if 2 <= n_int % 10 <= 4 and not 12 <= n_int <= 14 else "дней")
-        label = f"Через {n_int} {u_word}"
-        if label not in timings:
-            timings.append(label)
-
+            u = unit.lower()
+            last_unit = "минут" if u.startswith("мин") else ("часов" if u.startswith("час") else "дней")
+        elif not timings: continue
+        n = int(num)
+        uw = ("минуту" if n%10==1 and n!=11 else "минуты" if 2<=n%10<=4 and not 12<=n<=14 else "минут") if last_unit=="минут" else (
+             ("час" if n%10==1 and n!=11 else "часа" if 2<=n%10<=4 and not 12<=n<=14 else "часов") if last_unit=="часов" else
+             ("день" if n%10==1 and n!=11 else "дня" if 2<=n%10<=4 and not 12<=n<=14 else "дней"))
+        lbl = f"Через {n} {uw}"
+        if lbl not in timings: timings.append(lbl)
     if len(timings) < 2:
         timings = ["Начало", "Через 10 минут", "Через 1 час", "Через 6 часов", "Через 24 часа", "Через 7 дней"]
-
     bgs = ["room", "meteor", "city_fire", "bunker", "camp", "day_camp"]
-    t_egor = [
-        f"Ситуация критическая: {theme}. Первым делом проверяем запасы и закрываем окна и двери!",
-        "Не паникуем! Срочно собираем тревожный рюкзак: документы, фонарик, аптечку и фильтры.",
-        "Выходить на открытую местность опасно. Ищем надёжное укрытие подальше от разрушений.",
-        "Главное сейчас — экономить силы и следить за обстановкой вокруг, чтобы не попасть в беду."
-    ]
-    t_liza = [
-        "Я уже проверяю запасы еды и ищу безопасный маршрут, куда можно выбраться при необходимости!",
-        "Посмотри, что творится снаружи! Нужно действовать строго по плану и держаться вместе.",
-        "Если правильно распределить ресурсы и не тратить энергию зря, мы точно продержимся!",
-        "Самое страшное позади, но расслабляться рано — обустраиваем наш базовый лагерь."
-    ]
-
-    scenes = []
-    for i, t_lbl in enumerate(timings):
-        is_egor = (i % 2 == 0)
-        speaker = "Егор" if is_egor else "Лиза"
-        bg = bgs[min(i, len(bgs) - 1)]
-        if i == 0:
-            txt = f"{t_lbl}. {theme} — ситуация развивается стремительно, срочно начинаем действовать!"
-        elif i == len(timings) - 1:
-            txt = f"{t_lbl}. Благодаря чёткому плану выживания мы адаптировались и смогли пережить этот кризис!"
-        else:
-            pool = t_egor if is_egor else t_liza
-            txt = f"{t_lbl}. " + pool[i % len(pool)]
-        scenes.append({"time": t_lbl, "bg": bg, "speaker": speaker, "text": txt})
-    return scenes
+    return [{"time": t, "bg": bgs[min(i, 5)], "speaker": "Егор" if i%2==0 else "Лиза",
+             "text": f"{t}. {theme} — действуем строго по плану выживания и бережём ресурсы!"} for i, t in enumerate(timings)]
 
 def draw_2d_scene(out_path, bg_type, time_label, speaker, subtitle):
     W, H = 720, 1280
@@ -122,7 +109,7 @@ def draw_2d_scene(out_path, bg_type, time_label, speaker, subtitle):
     try:
         f_time = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 34)
         f_spk = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 26)
-        f_sub = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 36)
+        f_sub = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 34)
     except:
         f_time = f_spk = f_sub = ImageFont.load_default()
     if time_label:
@@ -132,12 +119,12 @@ def draw_2d_scene(out_path, bg_type, time_label, speaker, subtitle):
         spk_color = (40, 100, 220) if "егор" in speaker.lower() else (235, 105, 145)
         d.rounded_rectangle([280, 880, 440, 925], radius=18, fill=spk_color)
         d.text((360, 902), speaker, fill=(255, 255, 255), font=f_spk, anchor="mm")
-    lines = textwrap.wrap(subtitle, width=26)
-    y = 1000
+    lines = textwrap.wrap(subtitle, width=28)
+    y = 980
     for l in lines:
         d.text((362, y + 2), l, fill=(0, 0, 0), font=f_sub, anchor="mm")
         d.text((360, y), l, fill=(255, 255, 255), font=f_sub, anchor="mm")
-        y += 46
+        y += 44
     img.save(out_path)
 
 def make_voice(text, speaker, out):
@@ -147,13 +134,14 @@ def make_voice(text, speaker, out):
     loop.run_until_complete(edge_tts.Communicate(text, v_name).save(out))
     loop.close()
 
-topic = st.text_area("Опиши тему и сюжет в любом свободном виде:", height=160, placeholder="Тема: Что будет если вся вода пропадёт через 1 день?\nСюжет: Что будет через 10 минут, 30, 1 час, 5, 10, 24 часа и через 7 дней...")
+topic = st.text_area("Опиши тему и сюжет в любом свободном виде:", height=160,
+    placeholder="Сделай 2Д анимацию\nТема: Что будет если... Вся вода пропадёт через 1 день?\nСюжет: Что будет через 10 минут, 30, 1 час, 5, 10, 24 часа и через 7 дней\nРассказывай как нужно выживать и что делать...")
 
 if st.button("Создать 2D-анимацию", type="primary") and topic.strip():
-    prog = st.progress(0, text="Разбираю сюжет и тайминги...")
+    prog = st.progress(0, text="Пишу сценарий по твоей теме...")
     files, clips = [], []
     try:
-        scenes = parse_script_offline(topic)
+        scenes = make_ai_script(topic, api_key) if api_key.strip() else parse_script_offline(topic)
         for i, sc in enumerate(scenes, 1):
             prog.progress(int(i / (len(scenes) + 1) * 90), text=f"Собираю сцену {i}/{len(scenes)} ({sc.get('time','')})...")
             im, au = f"s_{i}.png", f"a_{i}.mp3"
