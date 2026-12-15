@@ -90,6 +90,15 @@ def build_script(topic_text, prev_scenes=None, is_edit=False):
         for sc in prev_scenes: sc["text"] = f"{sc['text']} ({topic_text})"
         return prev_scenes, c1, c2
 
+    def detect_bg(text):
+        t = text.lower()
+        if any(w in t for w in ("нов", "год", "ёлк", "елк", "дед мороз", "снег", "подарк")): return "new_year"
+        if any(w in t for w in ("рожден", "торт", "праздник", "вечеринк", "шарик")): return "birthday"
+        if any(w in t for w in ("школ", "урок", "класс", "учител")): return "school"
+        if any(w in t for w in ("космос", "планет", "ракет", "луна", "звезд")): return "space"
+        if any(w in t for w in ("лес", "поход", "костер", "костёр", "палатк", "природ")): return "camp"
+        if any(w in t for w in ("дом", "комнат", "квартир", "кухн")): return "room"
+        return "street"
     bg = detect_bg(topic_text)
     t_low = topic_text.lower()
     act = "run" if "бег" in t_low else ("happy" if bg in ("new_year", "birthday") else "talk")
