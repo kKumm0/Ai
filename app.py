@@ -1,4 +1,4 @@
-import os, re, json, asyncio, textwrap, random, requests, edge_tts
+import os, re, json, asyncio, textwrap, random, urllib.parse, requests, edge_tts
 import streamlit as st
 from PIL import Image, ImageDraw, ImageFont
 from moviepy.editor import ImageClip, AudioFileClip, concatenate_videoclips
@@ -6,40 +6,41 @@ from moviepy.editor import ImageClip, AudioFileClip, concatenate_videoclips
 st.set_page_config(page_title="2D Видео ИИ", page_icon="🎬")
 st.title("🎬 Генератор 2D-анимаций")
 
-with st.expander("⚙️ Настройки ИИ-сценариста (чтобы понимал как Claude)"):
-    api_key = st.text_input("Бесплатный ключ Mistral AI (с console.mistral.ai) или оставь пустым:", type="password")
-    st.caption("С ключом нейросеть сама пишет уникальный сценарий с советами по выживанию под любую тему. Без ключа работает базовый шаблон.")
-
-def make_ai_script(topic_text, key):
+def ask_free_ai(topic_text):
     sys_p = (
-        "Ты гениальный сценарист вертикальных 2D-анимаций (Shorts/TikTok) о выживании в стиле 'Что будет если...'. "
-        "Твоя задача — на 100% понять запрос пользователя, в каком бы свободном формате или с опечатками он ни был написан. "
-        "1. Если пользователь указал конкретные тайминги (например: 10 минут, 30, 1 час, 5, 10, 24 часа, 7 дней), "
-        "ОБЯЗАТЕЛЬНО сделай ровно столько сцен, строго в том же порядке и с теми же таймингами! "
-        "2. В каждой сцене персонажи (Егор и Лиза) должны давать РЕАЛЬНЫЕ, конкретные, практические советы по выживанию именно по заданной теме. "
-        "3. Для каждой сцены выбери фон из списка: 'room', 'meteor', 'city_fire', 'bunker', 'camp', 'day_camp' "
-        "и говорящего строго 'Егор' или 'Лиза'. "
-        "Верни СТРОГО валидный JSON-массив без markdown и лишних слов: "
-        '[{"time": "Через 10 минут", "bg": "room", "speaker": "Егор", "text": "Живая реплика на русском (2-3 предложения) с конкретным советом по выживанию"}]'
+        "Ты сценарист коротких вертикальных 2D-анимаций (Shorts) о выживании в стиле 'Что будет если...'. "
+        "Пойми запрос пользователя на 100% — какая бы ни была тема (вода, электричество, зомби, космос, мороз, интернет, остров и т.д.), "
+        "даже если текст написан с опечатками. "
+        "Если указаны тайминги (например: 10 минут, 30, 1 час, 5, 10, 24 часа, 7 дней), сделай сцены СТРОГО по ним и в том же порядке! "
+        "В каждой сцене персонажи Егор и Лиза должны давать конкретные, умные советы по выживанию ИМЕННО по заданной пользователем теме. "
+        "Для каждой сцены выбери фон из списка: 'room', 'meteor', 'city_fire', 'bunker', 'camp', 'day_camp' "
+        "и говорящего строго 'Егор' или 'Лиза'. Верни СТРОГО JSON-массив без markdown: "
+        '[{"time": "Через 10 минут", "bg": "room", "speaker": "Егор", "text": "Реплика на русском (2 предложения) строго по теме пользователя"}]'
     )
-    endpoint = "https://" + "api.mistral.ai/v1/chat/completions"
-    r = requests.post(
-        endpoint,
-        headers={"Authorization": f"Bearer {key.strip()}", "Content-Type": "application/json"},
-        json={
-            "model": "mistral-small-latest",
-            "temperature": 0.7,
-            "messages": [{"role": "system", "content": sys_p}, {"role": "user", "content": topic_text}]
-        },
-        timeout=45
-    )
-    r.raise_for_status()
-    raw = r.json()["choices"][0]["message"]["content"].strip()
-    return json.loads(raw[raw.find("["):raw.rfind("]")+1])
+    # Источник 1: бесплатный OpenAI-совместимый шлюз без ключа
+    try:
+        r = requests.post(
+            "https://" + "api.llm7.io/v1/chat/completions",
+            json={
+                "model": "gpt-4o-mini",
+                "messages": [{"role": "system", "content": sys_p}, {"role": "user", "content": topic_text}]
+            },
+            timeout=35
+        )
+        if r.status_code == 200:
+            raw = r.json()["choices"][0]["message"]["content"].strip()
+            return json.loads(raw[raw.find("["):raw.rfind("]")+1])
+    except Exception:
+        pass
+    return None
 
-def parse_script_offline(topic_text):
+def build_script(topic_text):
+    ai_res = ask_free_ai(topic_text)
+    if ai_res and isinstance(ai_res, list) and len(ai_res) > 0:
+        return ai_res
+
     lines = [l.strip() for l in topic_text.splitlines() if l.strip()]
-    theme = lines[0] if lines else "Чрезвычайная ситуация"
+    theme = re.sub(r"^(?:сделай\s+2[дd]\s+анимаци[юя]|тема)[:\s-]*", "", lines[0], flags=re.I).strip() if lines else "Чрезвычайная ситуация"
     raw_nums = re.findall(r"(?:через\s+)?(\d+)(?:\s*(минут\w*|мин|час\w*|дн\w*|день))?", topic_text, flags=re.I)
     timings, last_unit = [], "минут"
     for num, unit in raw_nums:
@@ -58,7 +59,7 @@ def parse_script_offline(topic_text):
         timings = ["Начало", "Через 10 минут", "Через 1 час", "Через 6 часов", "Через 24 часа", "Через 7 дней"]
     bgs = ["room", "meteor", "city_fire", "bunker", "camp", "day_camp"]
     return [{"time": t, "bg": bgs[min(i, 5)], "speaker": "Егор" if i%2==0 else "Лиза",
-             "text": f"{t}. {theme} — действуем строго по плану выживания и бережём ресурсы!"} for i, t in enumerate(timings)]
+             "text": f"{t}. {theme} — оцениваем ситуацию, собираем ресурсы и действуем строго по плану выживания!"} for i, t in enumerate(timings)]
 
 def draw_2d_scene(out_path, bg_type, time_label, speaker, subtitle):
     W, H = 720, 1280
@@ -138,10 +139,10 @@ topic = st.text_area("Опиши тему и сюжет в любом свобо
     placeholder="Сделай 2Д анимацию\nТема: Что будет если... Вся вода пропадёт через 1 день?\nСюжет: Что будет через 10 минут, 30, 1 час, 5, 10, 24 часа и через 7 дней\nРассказывай как нужно выживать и что делать...")
 
 if st.button("Создать 2D-анимацию", type="primary") and topic.strip():
-    prog = st.progress(0, text="Пишу сценарий по твоей теме...")
+    prog = st.progress(0, text="Нейросеть пишет уникальный сценарий по твоей теме...")
     files, clips = [], []
     try:
-        scenes = make_ai_script(topic, api_key) if api_key.strip() else parse_script_offline(topic)
+        scenes = build_script(topic)
         for i, sc in enumerate(scenes, 1):
             prog.progress(int(i / (len(scenes) + 1) * 90), text=f"Собираю сцену {i}/{len(scenes)} ({sc.get('time','')})...")
             im, au = f"s_{i}.png", f"a_{i}.mp3"
