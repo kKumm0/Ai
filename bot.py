@@ -18,15 +18,14 @@ def run_web():
 
 def make_script(topic):
     sys_p = (
-        "Ты сценарист коротких вертикальных 2D-анимаций (Shorts) о выживании. Пойми запрос на 100%, "
-        "даже с опечатками. Если указаны тайминги (10 минут, 30, 1 час, 5, 10, 24 часа, 7 дней), "
-        "сделай сцены СТРОГО по ним и в том же порядке! Для каждой сцены выбери фон из списка: "
-        "'meteor', 'city_fire', 'room', 'bunker', 'camp', 'day_camp' "
+        "Ты сценарист вертикальных 2D-анимаций (Shorts) о выживании. Пойми запрос на 100%, даже с опечатками. "
+        "Если указаны тайминги (10 минут, 30, 1 час, 5, 10, 24 часа, 7 дней), сделай сцены СТРОГО по ним и в том же порядке! "
+        "Для каждой сцены выбери фон из списка: 'meteor', 'city_fire', 'room', 'bunker', 'camp', 'day_camp' "
         "и говорящего строго 'Егор' или 'Лиза'. Верни СТРОГО JSON-массив без лишнего текста: "
         "[{\"time\": \"Через 10 минут\", \"bg\": \"meteor\", \"speaker\": \"Егор\", \"text\": \"Реплика на русском (1-2 предложения)\"}]"
     )
-    prompt = urllib.parse.quote(sys_p + "\n\nЗапрос пользователя: " + topic)
-    r = requests.get(f"https://text.pollinations.ai/{prompt}?model=openai", timeout=60)
+    url = "https://" + "text.pollinations.ai/"
+    r = requests.post(url, json={"messages": [{"role": "system", "content": sys_p}, {"role": "user", "content": topic}], "model": "openai"}, timeout=60)
     r.raise_for_status()
     raw = r.text.strip()
     return json.loads(raw[raw.find("["):raw.rfind("]")+1])
