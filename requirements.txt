@@ -2,10 +2,8 @@
 torch
 omegaconf
 streamlit
-edge-tts
 gTTS
 pillow
 moviepy==1.0.3
 imageio-ffmpeg
-requests
 pyTelegramBotAPI
