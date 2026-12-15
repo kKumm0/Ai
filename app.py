@@ -275,7 +275,7 @@ def start_telegram_bot():
                     if any(w in low for w in ("стоп", "остановись", "останови", "пауза", "подожди")) and len(low.split()) <= 4:
                         if sess["working"] and sess["msg_id"]:
                             sess["ctrl"]["paused"] = True
-                            try: bot.edit_message_text("⏸ <b>Создание было приостановлено.</b>\n<i>Напиши «Продолжи», чтобы возобновить с этого же места.</i>", cid, sess["msg_id"], parse_mode="HTML")
+                            try: bot.edit_message_text("⏸ <b>Создание было приостановлено.</b>\n<i>Напиши «Продолжи», чтобы возобновить.</i>", cid, sess["msg_id"], parse_mode="HTML")
                             except Exception: pass
                             try: bot.delete_message(cid, m.message_id)
                             except Exception: pass
@@ -286,7 +286,7 @@ def start_telegram_bot():
                     if any(w in low for w in ("продолжи", "продолжай", "возобнови", "дальше")) and len(low.split()) <= 4:
                         if sess["working"] and sess["ctrl"]["paused"] and sess["msg_id"]:
                             sess["ctrl"]["paused"] = False
-                            try: bot.edit_message_text("▶️ <b>Продолжаю создание проекта с того же момента...</b>", cid, sess["msg_id"], parse_mode="HTML")
+                            try: bot.edit_message_text("▶️ <b>Продолжаю создание проекта...</b>", cid, sess["msg_id"], parse_mode="HTML")
                             except Exception: pass
                             try: bot.delete_message(cid, m.message_id)
                             except Exception: pass
@@ -309,11 +309,9 @@ def start_telegram_bot():
 
                     sess["ctrl"] = {"paused": False, "abort": False}
                     sess["working"] = True
-
-                    base_step = get_avg_step_time()
-                    init_sec = int(20 * base_step)
-                    mode_txt = "✏️ Переделываю ролик по твоим правкам..." if is_edit else "🤔 Пишу сценарий и проверяю свои зарисовки..."
-                    st_msg = bot.reply_to(m, f"{mode_txt}\n⏱ Прошло: 0 мин 0 сек | ⏳ Осталось: ~{init_sec // 60} мин {init_sec % 60} сек\n\n<i>Анализирую запрос и подбираю персонажей...</i>", parse_mode="HTML")
+                    init_sec = int(20 * get_avg_step_time())
+                    mode_txt = "✏️ Переделываю ролик по правкам..." if is_edit else "🤔 Пишу сценарий и проверяю зарисовки..."
+                    st_msg = bot.reply_to(m, f"{mode_txt}\n⏱ Прошло: 0 мин 0 сек | ⏳ Осталось: ~{init_sec // 60} мин {init_sec % 60} сек\n\n<i>Анализирую запрос...</i>", parse_mode="HTML")
                     sess["msg_id"] = st_msg.message_id
 
                     def worker():
@@ -324,51 +322,37 @@ def start_telegram_bot():
                             try:
                                 def on_step(*args):
                                     if sess["ctrl"]["paused"]: return
-                                    if len(args) >= 6:
-                                        cur, tot, done_m, total_m, t_lbl, detail_txt = args[:6]
-                                    else:
-                                        cur, tot, t_lbl = args[:3]
-                                        done_m, total_m, detail_txt = cur, tot, args[3] if len(args) > 3 else ""
+                                    cur, tot, done_m, total_m, t_lbl, detail_txt = args[:6] if len(args) >= 6 else (args[0], args[1], args[0], args[1], args[2], args[3] if len(args) > 3 else "")
                                     now = time.time()
-                                    if cur > 0 and (now - last_upd[0]) < 2.2:
-                                        return
+                                    if cur > 0 and (now - last_upd[0]) < 2.2: return
                                     last_upd[0] = now
                                     elapsed = now - t_start
-                                    cur_step_rate = (elapsed / done_m) if done_m >= 1 else get_avg_step_time()
-                                    rem = int(max(1, total_m - done_m) * cur_step_rate)
+                                    rate = (elapsed / done_m) if done_m >= 1 else get_avg_step_time()
+                                    rem = int(max(1, total_m - done_m) * rate)
                                     el_i = int(elapsed)
-                                    safe_lbl = html.escape(str(t_lbl))
-                                    safe_det = html.escape(str(detail_txt))
-                                    head = "📝 Пишу сценарий..." if cur == 0 else f"🎨 Анимирую сцену {cur} из {tot} ({safe_lbl} — 3 фазы)..."
-                                    msg_body = f"{head}\n⏱ Прошло: {el_i // 60} мин {el_i % 60} сек | ⏳ Осталось: ~{rem // 60} мин {rem % 60} сек\n\n<i>{safe_det}</i>"
+                                    head = "📝 Пишу сценарий..." if cur == 0 else f"🎨 Анимирую сцену {cur} из {tot} ({html.escape(str(t_lbl))})..."
+                                    msg_body = f"{head}\n⏱ Прошло: {el_i // 60} мин {el_i % 60} сек | ⏳ Осталось: ~{rem // 60} мин {rem % 60} сек\n\n<i>{html.escape(str(detail_txt))}</i>"
                                     try: bot.edit_message_text(msg_body, cid, st_msg.message_id, parse_mode="HTML")
                                     except Exception: pass
 
                                 res = render_video_pipeline(prompt_text, cid, sess["scenes"], is_edit, on_step, sess["ctrl"])
-                                video_file, new_scenes = res[0], res[1]
-                                tot_m = res[2] if len(res) > 2 else 16
-                                total_elapsed = time.time() - t_start
-                                if tot_m > 0 and total_elapsed > 10:
-                                    save_avg_step_time(total_elapsed / tot_m)
-                                sess["scenes"] = new_scenes
-                                try: bot.edit_message_text("📤 Сборка 24 FPS завершена! Отправляю видео...", cid, st_msg.message_id)
+                                video_file, sess["scenes"] = res[0], res[1]
+                                total_el = time.time() - t_start
+                                if len(res) > 2 and res[2] > 0 and total_el > 10: save_avg_step_time(total_el / res[2])
+                                try: bot.edit_message_text("📤 Отправляю видео...", cid, st_msg.message_id)
                                 except Exception: pass
                                 for _ in range(3):
                                     try:
                                         with open(video_file, "rb") as v:
-                                            bot.send_video(cid, v, timeout=120, caption=f"✅ Готово! Сделано за {int(total_elapsed) // 60} мин {int(total_elapsed) % 60} сек.\nУдачные элементы сохранены в мои зарисовки.\n\nСоздать ещё одно видео (напиши новую тему) или что-то изменить в этом (напиши «Измени...»)?")
+                                            bot.send_video(cid, v, timeout=120, caption=f"✅ Готово! Сделано за {int(total_el) // 60} мин {int(total_el) % 60} сек.\n\nСоздать ещё (напиши тему) или изменить это (напиши «Измени...»)?")
                                         break
-                                    except Exception:
-                                        time.sleep(4)
+                                    except Exception: time.sleep(4)
                                 try: bot.delete_message(cid, st_msg.message_id)
                                 except Exception: pass
-                            except RuntimeError as re_err:
-                                if "ABORTED" not in str(re_err):
-                                    try: bot.edit_message_text(f"❌ Ошибка: {re_err}", cid, st_msg.message_id)
-                                    except Exception: pass
                             except Exception as e:
-                                try: bot.edit_message_text(f"❌ Ошибка: {e}", cid, st_msg.message_id)
-                                except Exception: pass
+                                if "ABORTED" not in str(e):
+                                    try: bot.edit_message_text(f"❌ Ошибка: {e}", cid, st_msg.message_id)
+                                    except Exception: pass
                             finally:
                                 sess["working"] = False
                                 sess["msg_id"] = None
