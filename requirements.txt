@@ -1,6 +1,5 @@
-pyTelegramBotAPI
+streamlit
 edge-tts
 pillow
 moviepy==1.0.3
-requests
-flask
+imageio-ffmpeg
