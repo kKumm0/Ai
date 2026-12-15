@@ -170,7 +170,7 @@ def find_or_save_sketch(tags_text, pose_desc, seed, out_path):
     for url in urls:
         for _ in range(1):
             try:
-                r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=18)
+                r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=45)
                 if r.status_code == 200 and len(r.content) > 8000:
                     with open(out_path, "wb") as f: f.write(r.content)
                     im = Image.open(out_path).convert("RGB").resize((W, H), Image.LANCZOS)
