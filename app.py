@@ -30,6 +30,16 @@ def detect_scene_theme(text):
     if any(w in t for w in ("метеорит", "пожар", "взрыв", "катастроф")): return "meteor"
     return "street"
 
+def detect_bg(text):
+    t = text.lower()
+    if any(w in t for w in ("нов", "год", "ёлк", "елк", "дед мороз", "снег", "подарк")): return "new_year"
+    if any(w in t for w in ("рожден", "торт", "праздник", "вечеринк", "шарик")): return "birthday"
+    if any(w in t for w in ("школ", "урок", "класс", "учител")): return "school"
+    if any(w in t for w in ("космос", "планет", "ракет", "луна", "звезд")): return "space"
+    if any(w in t for w in ("лес", "поход", "костер", "костёр", "палатк", "природ")): return "camp"
+    if any(w in t for w in ("дом", "комнат", "квартир", "кухн")): return "room"
+    return "street"
+
 def ask_free_ai(prompt_text, c1, c2, prev_scenes=None, is_edit=False):
     if is_edit and prev_scenes:
         sys_p = (
