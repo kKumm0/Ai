@@ -268,7 +268,7 @@ def start_telegram_bot():
                     is_edit = bool(sess["scenes"]) and (has_edit or not has_new)
 
                     mode_txt = "✏️ Переделываю анимацию по твоим правкам..." if is_edit else "🤔 Пишу сценарий и раскадровку движений..."
-                    st_msg = bot.reply_to(m, f"{mode_txt}\n⏳ Примерное время создания: ~60–80 сек.")
+                    st_msg = bot.reply_to(m, f"{mode_txt}\n⏳ Примерное время создания: ~2.5–3.5 мин (рисую по 3 фазы движения на каждую сцену в высоком качестве)")
 
                     if GEN_LOCK.locked():
                         bot.edit_message_text(f"{mode_txt}\n⏳ Вы в очереди, старт через ~40 сек...", cid, st_msg.message_id)
@@ -279,9 +279,9 @@ def start_telegram_bot():
                         try:
                             def on_step(cur, tot, t_lbl):
                                 elapsed = time.time() - t_start
-                                avg_s = max(12.0, elapsed / max(1, cur - 1)) if cur > 1 else 16.0
-                                rem = int((tot - cur + 1) * avg_s)
-                                try: bot.edit_message_text(f"🎨 Анимирую сцену {cur} из {tot} ({t_lbl} — 3 фазы движения)...\n⏳ Осталось примерно {rem} сек.", cid, st_msg.message_id)
+                                avg_s = (elapsed / (cur - 1)) if cur > 1 else 28.0
+                                rem = int((tot - cur + 1) * avg_s + 15)
+                                try: bot.edit_message_text(f"🎨 Анимирую сцену {cur} из {tot} ({t_lbl} — 3 фазы движения)...\n⏳ Осталось примерно {rem // 60} мин {rem % 60} сек.", cid, st_msg.message_id)
                                 except Exception: pass
                             video_file, new_scenes = render_video_pipeline(prompt_text, cid, sess["scenes"], is_edit, on_step)
                             sess["scenes"] = new_scenes
