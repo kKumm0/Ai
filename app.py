@@ -271,7 +271,14 @@ def start_telegram_bot():
             finally:
                 if video_file and os.path.exists(video_file): os.remove(video_file)
 
-    threading.Thread(target=lambda: bot.polling(none_stop=True, skip_pending=True), daemon=True).start()
+    def _run_poll():
+        import time
+        while True:
+            try:
+                bot.polling(none_stop=True, timeout=30)
+            except Exception:
+                time.sleep(3)
+    threading.Thread(target=_run_poll, daemon=True).start()
     return True
 
 start_telegram_bot()
