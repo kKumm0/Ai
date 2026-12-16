@@ -1,4 +1,4 @@
-import os, re, json, time, math, html, random, threading, subprocess, urllib.request, telebot
+import os, re, json, time, math, html, random, threading, subprocess, urllib.request, requests, telebot
 import numpy as np
 import streamlit as st
 from PIL import Image, ImageDraw, ImageFont
@@ -6,6 +6,7 @@ if not hasattr(Image, "ANTIALIAS"): Image.ANTIALIAS = Image.LANCZOS
 from moviepy.editor import VideoClip, AudioFileClip, concatenate_videoclips
 
 TG_TOKEN = "9038530092:AAE0qWBh9fKLDspa38_w_ObE1FYJ8YOm3pw"
+APP_URL = "https://" + "videoaiconsol.streamlit.app"
 GEN_LOCK = threading.Lock()
 GLOBAL_SESSIONS = {}
 SPEED_FILE = "speed_stats.json"
@@ -17,7 +18,7 @@ STRESS_FIXES = {
     "иллюминатор": "иллюмина́тор", "прилунились": "прилуни́лись", "невесомости": "невесо́мости",
     "ингредиенты": "ингредие́нты", "сковородка": "сковоро́дка", "духовка": "духо́вка",
     "космос": "ко́смос", "ракета": "раке́та", "посадка": "поса́дка", "пиццу": "пи́ццу", "пицца": "пи́цца",
-    "блендер": "бле́ндер", "шоколада": "шокола́да", "молоко": "молоко́", "пломбир": "пломби́р"
+    "блендер": "бле́ндер", "шоколада": "шокола́да", "молоко": "молоко́", "пломбир": "пломби́р", "брауни": "бра́уни"
 }
 
 st.set_page_config(page_title="2D Анимация ИИ", page_icon="🎬")
@@ -35,14 +36,20 @@ def load_direct_silero():
         m = torch.package.PackageImporter(p).load_pickle("tts_models", "model")
         m.to(torch.device("cpu"))
         return m
-    except Exception as e:
-        print("Silero load:", e)
-        return None
+    except Exception: return None
 
 def fix_stress(text):
     for k, v in STRESS_FIXES.items():
         text = re.sub(rf"\b{k}\b", v, text, flags=re.I)
     return text
+
+def detect_emotion(text):
+    t = text.lower()
+    if "!" in text or any(w in t for w in ("ура", "вкусн", "тянет", "супер", "отличн", "круто", "быстр", "горяч", "посмотри")):
+        return "excited"
+    if "?" in text or any(w in t for w in ("представь", "тишина", "вдруг", "секрет", "однажды", "вечер")):
+        return "intrigue"
+    return "calm"
 
 def get_avg_step_time():
     if os.path.exists(SPEED_FILE):
@@ -72,13 +79,22 @@ def extract_characters(text):
 
 def make_reference_voice(text, voice_style, is_girl, out):
     spoken = fix_stress(text)
+    emo = detect_emotion(text)
     silero = load_direct_silero()
     if silero is not None:
         try:
-            if is_girl or voice_style == "girl": sp, af = "xenia", "atempo=1.01"
-            elif voice_style == "deep_boy": sp, af = "aidar", "asetrate=48000*0.94,aresample=48000,atempo=1.02"
-            elif voice_style == "narrator": sp, af = "eugene", "atempo=1.01"
-            else: sp, af = "aidar", "asetrate=48000*1.02,aresample=48000,atempo=1.01"
+            if is_girl or voice_style == "girl":
+                sp = "xenia"
+                af = "asetrate=48000*1.02,aresample=48000,atempo=1.02" if emo == "excited" else "atempo=0.98"
+            elif voice_style == "deep_boy":
+                sp = "aidar"
+                af = "asetrate=48000*0.95,aresample=48000,atempo=1.02" if emo == "excited" else "asetrate=48000*0.93,aresample=48000,atempo=0.99"
+            elif voice_style == "narrator":
+                sp = "eugene"
+                af = "asetrate=48000*1.02,aresample=48000,atempo=1.03" if emo == "excited" else "atempo=0.99"
+            else:
+                sp = "aidar"
+                af = "asetrate=48000*1.03,aresample=48000,atempo=1.03" if emo == "excited" else "atempo=1.00"
             wav_tmp = out + "_sil.wav"
             silero.save_wav(text=spoken, speaker=sp, sample_rate=48000, audio_path=wav_tmp)
             if os.path.exists(wav_tmp) and os.path.getsize(wav_tmp) > 500:
@@ -100,79 +116,65 @@ def get_mouth_envelope(ac, fps=24):
     except Exception:
         return [0.5] * int(ac.duration * fps + 5)
 
-def detect_scene_location(text):
-    t = text.lower()
-    if any(w in t for w in ("готов", "рецепт", "кухн", "пицц", "блин", "торт", "еда", "варит", "жарит", "тест", "вкусн", "печь", "суп", "салат", "коктейл", "брауни")):
-        return "kitchen"
-    if any(w in t for w in ("школ", "урок", "класс", "учител", "парт", "экзамен", "контрольн", "доск")):
-        return "school"
-    if any(w in t for w in ("космос", "ракет", "лун", "планет", "звезд", "орбит", "космонавт")):
-        return "space"
-    return "room"
+def ask_smart_director(prompt_text, c1, c2, prev_scenes=None, is_edit=False):
+    sys_p = (
+        f"Ты гениальный режиссёр 2D-мультфильмов (уровень Claude). Герои: '{c1}' и '{c2}'. "
+        "Пойми ЛЮБОЙ запрос или свободную правку пользователя на 100%! "
+        "Если пользователь просит изменить прошлый сценарий (например: 'добавь людей', 'убери людей', 'сделай смешнее', 'поменяй финал', 'добавь больше деталей', 'пусть готовят суп'), аккуратно переработай JSON сцен под его пожелание! "
+        "Выбери для каждой сцены точный 'scene_type' из списка: "
+        "'pizza_base' (основа и соус), 'pizza_toppings' (выкладка сыра, колбасы, томатов с тенями), 'cook_cut' (нарезка на доске), "
+        "'cook_oven' (запекание в духовке с таймером), 'pizza_done' (готовое горячее блюдо), 'brownie_cup' (кружка с десертом и паром), "
+        "'porthole_view' (иллюминатор ракеты с Луной), 'cabin_prep' (кабина ракеты), 'launchpad' (взлёт ракеты), 'moon_landing' (Луна), "
+        "'school' (школьный класс), 'room' (уютная комната). "
+        "Поставь 'show_people': true если в сцене должны быть люди (или пользователь попросил добавить людей/героев), иначе false. "
+        "Верни СТРОГО JSON-массив без markdown: "
+        "[{'speaker':'" + c1 + "','voice_style':'narrator|active_boy|deep_boy|girl','scene_type':'pizza_base','zoom':'in|out','show_people':true,'text':'Естественная реплика на русском без слов Тема/Сюжет'}]"
+    )
+    user_msg = f"Текущий сценарий: {json.dumps(prev_scenes, ensure_ascii=False)}\nПожелание пользователя: {prompt_text}" if (is_edit and prev_scenes) else f"Создай сценарий по запросу: {prompt_text}"
+    for ep in ["https://" + "api.llm7.io/v1/chat/completions", "https://" + "text.pollinations.ai/openai"]:
+        try:
+            r = requests.post(ep, json={"model": "gpt-4o-mini", "temperature": 0.75, "messages": [{"role": "system", "content": sys_p}, {"role": "user", "content": user_msg}]}, timeout=12)
+            if r.status_code == 200:
+                raw = r.json()["choices"][0]["message"]["content"].strip()
+                data = json.loads(raw[raw.find("["):raw.rfind("]")+1])
+                if isinstance(data, list) and len(data) > 0: return data
+        except Exception: pass
+    return None
 
 def build_script(topic_text, prev_scenes=None, is_edit=False):
     c1, c2 = extract_characters(topic_text)
-    if is_edit and prev_scenes:
-        for sc in prev_scenes: sc["text"] = f"{sc['text']} {topic_text}"
-        return prev_scenes, c1, c2
+    ai_scenes = ask_smart_director(topic_text, c1, c2, prev_scenes, is_edit)
+    if ai_scenes: return ai_scenes, c1, c2
 
     t = topic_text.lower()
-    loc = detect_scene_location(topic_text)
-    clean = re.sub(r"(?:сделай\s+2[дd]\s+анимаци[юя]|сделай\s+2\s*д\s+анимаци[юя]|сделай\s+анимаци[юя]|сделай\s+видео|тема\s*:|сюжет\s*:|персонажи\s*:)", " ", topic_text, flags=re.I)
-    clean = re.sub(r"\s+", " ", clean).strip()
+    want_people = any(w in t for w in ("люд", "человек", "персонаж", "геро", "мальчик", "девочк", "повар", "двоих", "вдвоём"))
+    if is_edit and prev_scenes:
+        if any(w in t for w in ("добавь люд", "покажи люд", "добавь персонаж")):
+            for sc in prev_scenes: sc["show_people"] = True
+        elif any(w in t for w in ("убери люд", "без люд")):
+            for sc in prev_scenes: sc["show_people"] = False
+        else:
+            for sc in prev_scenes: sc["text"] = f"{sc['text']} ({topic_text})"
+        return prev_scenes, c1, c2
 
-    if loc == "kitchen":
-        if "пицц" in t:
-            return [
-                {"speaker": c1, "voice_style": "narrator", "scene_type": "pizza_base", "zoom": "in",
-                 "text": "Домашняя пицца за 10 минут! Берём мягкую основу и равномерно поливаем двумя ложками томатного соуса."},
-                {"speaker": c1, "voice_style": "active_boy", "scene_type": "pizza_toppings", "zoom": "in",
-                 "text": "Выкладываем кружочки спелых помидоров, ломтики колбасы и засыпаем ста граммами тёртой моцареллы!"},
-                {"speaker": c1, "voice_style": "narrator", "scene_type": "cook_oven", "zoom": "out",
-                 "text": "Отправляем в разогретую до двухсот градусов духовку на 7 минут — сыр уже расплавился!"},
-                {"speaker": c1, "voice_style": "active_boy", "scene_type": "pizza_done", "zoom": "in",
-                 "text": "Достаём горячую пиццу с хрустящей корочкой, свежим базиликом и тягучим сыром!"}
-            ], c1, c2
-        if any(w in t for w in ("коктейл", "смузи", "милкшейк")):
-            return [
-                {"speaker": c1, "voice_style": "narrator", "scene_type": "shake_milk", "zoom": "in",
-                 "text": "Молочный коктейль как в детстве! Наливаем в блендер 300 миллилитров холодного молока."},
-                {"speaker": c1, "voice_style": "active_boy", "scene_type": "shake_icecream", "zoom": "in",
-                 "text": "Добавляем 200 граммов сливочного пломбира и кусочки спелого банана для густоты!"},
-                {"speaker": c1, "voice_style": "narrator", "scene_type": "shake_blend", "zoom": "out",
-                 "text": "Взбиваем всё ровно одну минуту до воздушной пенки и переливаем в высокий стакан!"}
-            ], c1, c2
+    clean = re.sub(r"(?:сделай\s+2[дd]\s+анимаци[юя]|сделай\s+анимаци[юя]|сделай\s+видео|тема\s*:|сюжет\s*:)", " ", topic_text, flags=re.I).strip()
+    if any(w in t for w in ("готов", "рецепт", "пицц", "кухн", "еда", "брауни")):
         return [
-            {"speaker": c1, "voice_style": "narrator", "scene_type": "pizza_base", "zoom": "in",
-             "text": f"Готовим {clean[:45]} по реальному рецепту! Берём основу, добавляем соус и главные ингредиенты."},
-            {"speaker": c1, "voice_style": "active_boy", "scene_type": "cook_cut", "zoom": "out",
-             "text": "Аккуратно нарезаем свежие овощи и зелень на деревянной доске, добавляем специи!"},
-            {"speaker": c1, "voice_style": "narrator", "scene_type": "cook_oven", "zoom": "in",
-             "text": "Запекаем до румяной корочки — посмотри, как поднимается ароматный пар!"},
-            {"speaker": c1, "voice_style": "active_boy", "scene_type": "pizza_done", "zoom": "in",
-             "text": "Блюдо полностью готово! Выглядит и пахнет потрясающе!"}
+            {"speaker": c1, "voice_style": "narrator", "scene_type": "pizza_base", "zoom": "in", "show_people": want_people,
+             "text": "Домашняя пицца за 10 минут! Берём мягкую основу и равномерно поливаем томатным соусом."},
+            {"speaker": c2 if want_people else c1, "voice_style": "girl" if want_people else "active_boy", "scene_type": "pizza_toppings", "zoom": "in", "show_people": want_people,
+             "text": "Выкладываем кружочки спелых помидоров, ломтики колбасы и засыпаем тёртой моцареллой!"},
+            {"speaker": c1, "voice_style": "narrator", "scene_type": "cook_oven", "zoom": "out", "show_people": want_people,
+             "text": "Отправляем в разогретую духовку на 7 минут — сыр уже расплавился!"},
+            {"speaker": c1, "voice_style": "active_boy", "scene_type": "pizza_done", "zoom": "in", "show_people": want_people,
+             "text": "Достаём горячую пиццу с хрустящей корочкой и свежим базиликом!"}
         ], c1, c2
-
-    if loc == "space":
-        return [
-            {"speaker": c1, "voice_style": "narrator", "scene_type": "cabin_prep", "zoom": "in",
-             "text": f"{c2}, приборы в норме, скафандры проверены. Через секунду начинается наш полёт!"},
-            {"speaker": c2, "voice_style": "girl", "scene_type": "launchpad", "zoom": "out",
-             "text": f"Двигатели на полную мощность! Три, два, один — ракета отрывается от Земли!"},
-            {"speaker": c1, "voice_style": "active_boy", "scene_type": "porthole_view", "zoom": "in",
-             "text": f"Посмотри в иллюминатор, {c2}! Там светится огромная Луна и голубая Земля!"},
-            {"speaker": c2, "voice_style": "girl", "scene_type": "moon_landing", "zoom": "out",
-             "text": f"Мы прилунились! Каждый шаг здесь ощущается словно полёт в невесомости!"}
-        ], c1, c2
-
-    parts = [p.strip() for p in re.split(r"[\n\.!?]+", clean) if len(p.strip()) > 3]
-    s1 = parts[0] if parts else clean
     return [
-        {"speaker": c1, "voice_style": "narrator", "scene_type": loc, "zoom": "in",
-         "text": f"Представь: прямо сейчас начинается новая история — {s1[:60]}."},
-        {"speaker": c2, "voice_style": "girl", "scene_type": loc, "zoom": "out",
+        {"speaker": c1, "voice_style": "narrator", "scene_type": "room", "zoom": "in", "show_people": True,
+         "text": f"Представь: прямо сейчас начинается новая история — {clean[:60]}."},
+        {"speaker": c2, "voice_style": "girl", "scene_type": "room", "zoom": "out", "show_people": True,
          "text": f"{c1}, посмотри ближе! Всё разворачивается прямо на наших глазах!"},
-        {"speaker": c1, "voice_style": "active_boy", "scene_type": loc, "zoom": "in",
+        {"speaker": c1, "voice_style": "active_boy", "scene_type": "room", "zoom": "in", "show_people": True,
          "text": f"У нас получилось, {c2}! Вот так всё и завершилось!"}
     ], c1, c2
 
@@ -181,23 +183,17 @@ def draw_human_character(d, cx, fy, top_col, pants_col, hair_col, is_girl, t, mo
     step = math.sin(t * 7.0) * 14 * s if walk else 0
     bob = abs(math.sin(t * 7.0)) * 5 * s if walk else abs(math.sin(t * 2.2)) * 2 * s
     fy = int(fy - bob)
-    # Двойная мягкая тень под ногами
-    d.ellipse([cx - int(40*s), fy - int(4*s), cx + int(40*s), fy + int(11*s)], fill=(18, 22, 32))
-    d.ellipse([cx - int(28*s), fy - int(2*s), cx + int(28*s), fy + int(8*s)], fill=(10, 14, 22))
+    d.ellipse([cx - int(38*s), fy - int(4*s), cx + int(38*s), fy + int(10*s)], fill=(16, 20, 30))
     for side in (-1, 1):
         hip_x, hip_y = cx + int(side * 12 * s), fy - int(68 * s)
         foot_x, foot_y = cx + int(side * 14 * s + side * step), fy - int(8 * s)
         knee_x, knee_y = (hip_x + foot_x) // 2 + int(side * 3 * s), (hip_y + foot_y) // 2
         d.line([hip_x, hip_y, knee_x, knee_y], fill=pants_col, width=max(5, int(14 * s)))
         d.line([knee_x, knee_y, foot_x, foot_y], fill=pants_col, width=max(5, int(13 * s)))
-        # Кроссовки с подошвой и шнурками
         d.rounded_rectangle([foot_x - int(11*s), foot_y - int(8*s), foot_x + int(15*s), foot_y + int(5*s)], radius=int(5*s), fill=(42, 48, 68))
         d.line([foot_x - int(10*s), foot_y + int(4*s), foot_x + int(14*s), foot_y + int(4*s)], fill=(245, 248, 255), width=max(2, int(3*s)))
-        d.line([foot_x - int(2*s), foot_y - int(6*s), foot_x + int(4*s), foot_y - int(6*s)], fill=(230, 235, 245), width=max(1, int(2*s)))
-    # Торс, воротник, карман и тень по краю
     d.polygon([(cx - int(27*s), fy - int(132*s)), (cx + int(27*s), fy - int(132*s)), (cx + int(23*s), fy - int(64*s)), (cx - int(23*s), fy - int(64*s))], fill=top_col)
     d.rounded_rectangle([cx - int(29*s), fy - int(136*s), cx + int(29*s), fy - int(110*s)], radius=int(14*s), fill=top_col)
-    d.rounded_rectangle([cx + int(6*s), fy - int(106*s), cx + int(19*s), fy - int(92*s)], radius=int(3*s), outline=(255, 255, 255), width=max(1, int(2*s)))
     gest = math.sin(t * 6.0) * 16 * s if mouth_open > 0.15 else math.sin(t * 2.5) * 4 * s
     for side in (-1, 1):
         sh_x, sh_y = cx + int(side * 28 * s), fy - int(124 * s)
@@ -216,67 +212,56 @@ def draw_human_character(d, cx, fy, top_col, pants_col, hair_col, is_girl, t, mo
         d.arc([ex - int(6*s), ey - int(10*s), ex + int(6*s), ey - int(4*s)], start=190, end=350, fill=hair_col, width=max(1, int(2*s)))
         d.ellipse([ex - int(4*s), ey - int(4*s), ex + int(4*s), ey + int(4*s)], fill=(255, 255, 255))
         d.ellipse([ex - int(2*s), ey - int(2*s), ex + int(2*s), ey + int(2*s)], fill=(30, 40, 60))
-        d.ellipse([ex - int(1*s), ey - int(2*s), ex + int(1*s), ey], fill=(255, 255, 255))
     if mouth_open > 0.14:
         mh = max(2, int(8 * s * mouth_open))
         d.ellipse([cx - int(7*s), fy - int(149*s) - mh//2, cx + int(7*s), fy - int(149*s) + mh], fill=(185, 60, 70))
     else:
         d.arc([cx - int(7*s), fy - int(153*s), cx + int(7*s), fy - int(145*s)], start=15, end=165, fill=(120, 65, 65), width=max(1, int(2*s)))
-def draw_detailed_kitchen_bg(d, BW, BH):
-    d.rectangle([0, 0, BW, 860], fill=(248, 243, 230))
-    for wy in range(60, 860, 60):
-        d.line([0, wy, BW, wy], fill=(235, 228, 212), width=2)
-    for wx in range(0, BW, 120):
-        d.line([wx, 480, wx, 860], fill=(235, 228, 212), width=2)
 
+def draw_detailed_kitchen_bg(d, BW, BH, t):
+    d.rectangle([0, 0, BW, 860], fill=(248, 243, 230))
+    for wy in range(60, 860, 60): d.line([0, wy, BW, wy], fill=(235, 228, 212), width=2)
+    for wx in range(0, BW, 120): d.line([wx, 480, wx, 860], fill=(235, 228, 212), width=2)
+    d.arc([20, 10, BW - 20, 110], start=0, end=180, fill=(45, 50, 60), width=4)
+    bulb_cols = [(245, 75, 75), (250, 200, 50), (75, 195, 105), (75, 155, 245)]
+    for b_i, bx in enumerate(range(70, BW - 60, 75)):
+        by = int(58 + math.sin((bx / BW) * math.pi) * 48)
+        d.ellipse([bx - 10, by - 6, bx + 10, by + 16], fill=bulb_cols[(b_i + int(t * 2)) % 4], outline=(40, 40, 45), width=2)
     d.rounded_rectangle([65, 165, 265, 385], radius=14, fill=(135, 200, 248), outline=(255, 255, 255), width=9)
     d.ellipse([95, 205, 165, 240], fill=(255, 255, 255))
-    d.ellipse([135, 212, 195, 242], fill=(255, 255, 255))
     d.line([165, 165, 165, 385], fill=(255, 255, 255), width=6)
     d.line([65, 275, 265, 275], fill=(255, 255, 255), width=6)
-    d.rounded_rectangle([55, 382, 275, 402], radius=6, fill=(235, 230, 220), outline=(180, 170, 155), width=2)
+    d.rounded_rectangle([55, 382, 275, 402], radius=6, fill=(235, 230, 220))
     d.polygon([(195, 345), (235, 345), (228, 382), (202, 382)], fill=(210, 105, 65))
-    d.ellipse([198, 315, 218, 348], fill=(65, 175, 85))
-    d.ellipse([212, 310, 234, 346], fill=(80, 195, 95))
-
-    d.rectangle([420, 235, 755, 258], fill=(160, 105, 50))
-    d.rectangle([420, 225, 755, 242], fill=(198, 138, 75))
+    d.ellipse([198, 315, 226, 348], fill=(65, 175, 85))
+    d.rectangle([420, 225, 755, 245], fill=(198, 138, 75))
     for j_i, j_col in enumerate([(230, 75, 70), (245, 190, 50), (75, 155, 235), (85, 185, 95)]):
         jx = 440 + j_i * 76
         d.rounded_rectangle([jx, 155, jx + 52, 225], radius=10, fill=j_col, outline=(45, 45, 50), width=3)
-        d.rectangle([jx + 6, 145, jx + 46, 156], fill=(90, 95, 105))
         d.rectangle([jx + 8, 178, jx + 44, 202], fill=(252, 250, 242))
-        d.line([jx + 10, 162, jx + 10, 215], fill=(255, 255, 255), width=2)
-
     d.line([435, 310, 740, 310], fill=(110, 118, 130), width=5)
-    for u_i, ux in enumerate([480, 585, 690]):
+    for ux in (480, 585, 690):
         d.line([ux, 310, ux, 385], fill=(130, 138, 150), width=4)
-        if u_i == 0: d.ellipse([ux - 14, 380, ux + 14, 405], fill=(165, 175, 190), outline=(60, 65, 75), width=2)
-        elif u_i == 1: d.rounded_rectangle([ux - 12, 380, ux + 12, 412], radius=5, fill=(225, 120, 65))
-        else: d.ellipse([ux - 10, 380, ux + 10, 412], outline=(130, 138, 150), width=3)
-
+        d.ellipse([ux - 12, 380, ux + 12, 404], fill=(175, 185, 200), outline=(50, 55, 65), width=2)
     d.rectangle([0, 860, BW, BH], fill=(198, 128, 62))
-    d.rectangle([0, 860, BW, 874], fill=(222, 152, 82))
-    for ty in range(905, BH, 68):
-        d.line([0, ty, BW, ty], fill=(172, 106, 46), width=4)
+    for ty in range(905, BH, 68): d.line([0, ty, BW, ty], fill=(172, 106, 46), width=4)
     d.polygon([(665, 865), (810, 865), (810, 1010), (695, 1010)], fill=(235, 85, 95))
-    for gx in range(685, 805, 24):
-        d.line([gx, 865, gx + 15, 1010], fill=(255, 220, 225), width=4)
+    for gx in range(685, 805, 24): d.line([gx, 865, gx + 15, 1010], fill=(255, 220, 225), width=4)
     d.rounded_rectangle([85, 815, 115, 868], radius=8, fill=(245, 248, 255), outline=(60, 65, 75), width=2)
     d.rounded_rectangle([125, 822, 152, 868], radius=8, fill=(55, 60, 72), outline=(30, 35, 45), width=2)
-    for fx, fy in [(175, 935), (190, 948), (620, 930), (638, 950), (225, 965)]:
-        d.ellipse([fx, fy, fx + 5, fy + 4], fill=(252, 248, 238))
+    for fx, fy in [(170, 935), (185, 950), (625, 930), (642, 952)]: d.ellipse([fx, fy, fx + 5, fy + 4], fill=(252, 248, 238))
+
 def make_animated_2d_clip(sc, dur, c1, c2, mouth_env):
     W, H = 720, 1280
     sc_type = sc.get("scene_type", "room")
     zoom_dir = sc.get("zoom", "in")
+    show_ppl = sc.get("show_people", False)
     spk = sc.get("speaker", c1)
     text = sc.get("text", "")
     is_c1 = (spk.lower() == c1.lower())
     words = text.split()
     rng = random.Random(hash(text) & 0xFFFF)
     stars = [(rng.randint(15, W - 15), rng.randint(20, 820), rng.randint(2, 5), rng.uniform(0, 6.28)) for _ in range(65)]
-
     try:
         f_sub = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 52)
         f_ui = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 28)
@@ -288,136 +273,80 @@ def make_animated_2d_clip(sc, dur, c1, c2, mouth_env):
         img = Image.new("RGB", (BW, BH), (20, 26, 44))
         d = ImageDraw.Draw(img)
         floor_y = 980
-
         f_idx = min(len(mouth_env) - 1, int(t * 24))
         m_val = mouth_env[f_idx] if mouth_env else 0.0
-        m1 = m_val if is_c1 else 0.0
-        m2 = m_val if not is_c1 else 0.0
+        m1, m2 = (m_val if is_c1 else 0.0), (m_val if not is_c1 else 0.0)
         prog_s = min(1.0, t / max(0.1, dur))
 
-        if sc_type in ("pizza_base", "pizza_toppings", "cook_cut", "cook_oven", "pizza_done", "shake_milk", "shake_icecream", "shake_blend"):
-            draw_detailed_kitchen_bg(d, BW, BH)
-
-            if sc_type == "pizza_base":
-                d.ellipse([172, 762, 648, 982], fill=(140, 85, 38))
+        if sc_type in ("brownie_cup", "pizza_base", "pizza_toppings", "cook_cut", "cook_oven", "pizza_done"):
+            draw_detailed_kitchen_bg(d, BW, BH, t)
+            if show_ppl:
+                draw_human_character(d, 145, 865, (55, 130, 235), (42, 54, 82), (75, 50, 32), False, t, mouth_open=m1, scale=0.92)
+                draw_human_character(d, 685, 865, (235, 95, 145), (48, 58, 86), (195, 105, 45), True, t, mouth_open=m2, scale=0.92)
+            if sc_type == "brownie_cup":
+                d.ellipse([255, 915, 565, 965], fill=(140, 85, 38))
+                d.rounded_rectangle([510, 725, 595, 865], radius=32, outline=(215, 48, 55), width=22)
+                d.rounded_rectangle([280, 675, 535, 940], radius=36, fill=(215, 48, 55), outline=(45, 30, 30), width=6)
+                d.ellipse([295, 645, 520, 715], fill=(95, 52, 32))
+            elif sc_type == "pizza_base":
+                d.ellipse([170, 765, 650, 985], fill=(135, 80, 35))
                 d.ellipse([175, 745, 645, 965], fill=(238, 198, 132), outline=(65, 45, 30), width=6)
-                d.ellipse([195, 760, 625, 950], fill=(246, 214, 156))
                 sr_w, sr_h = int(195 * prog_s), int(85 * prog_s)
                 if sr_w > 28 and sr_h > 15:
                     d.ellipse([410 - sr_w, 855 - sr_h, 410 + sr_w, 855 + sr_h], fill=(210, 48, 42))
                     d.arc([410 - sr_w + 15, 855 - sr_h + 10, 410 + sr_w - 15, 855 + sr_h - 10], start=190, end=270, fill=(245, 110, 100), width=4)
-                lx = int(410 + math.cos(t * 7.0) * 110)
-                ly = int(780 + math.sin(t * 7.0) * 35)
+                lx, ly = int(410 + math.cos(t * 7.0) * 110), int(780 + math.sin(t * 7.0) * 35)
                 d.line([lx, ly, lx + 125, ly - 155], fill=(185, 195, 212), width=11)
                 d.ellipse([lx - 28, ly - 15, lx + 28, ly + 15], fill=(210, 48, 42), outline=(50, 40, 40), width=3)
-
             elif sc_type == "pizza_toppings":
-                d.ellipse([172, 762, 648, 982], fill=(140, 85, 38))
+                d.ellipse([170, 765, 650, 985], fill=(135, 80, 35))
                 d.ellipse([175, 745, 645, 965], fill=(238, 198, 132), outline=(65, 45, 30), width=6)
                 d.ellipse([215, 770, 605, 940], fill=(210, 48, 42))
                 for idx_t, (tx, ty) in enumerate([(295, 825), (410, 810), (515, 835), (345, 895), (475, 890)]):
-                    drop_y = int(min(ty, 360 + prog_s * 750 - idx_t * 45))
-                    if drop_y > 380:
-                        d.ellipse([tx - 28, drop_y - 16, tx + 28, drop_y + 16], fill=(188, 42, 52), outline=(60, 30, 30), width=3)
-                        d.ellipse([tx - 10, drop_y - 6, tx - 3, drop_y - 1], fill=(245, 175, 175))
-                for ch_i in range(18):
-                    cx_c = 240 + (ch_i * 23) % 340
-                    cy_c = int(420 + ((t * 320 + ch_i * 65) % 480))
-                    d.rounded_rectangle([cx_c, cy_c, cx_c + 24, cy_c + 10], radius=4, fill=(252, 222, 80))
-
+                    cur_y = int(min(ty, 420 + prog_s * 700 - idx_t * 45))
+                    if cur_y > 430:
+                        d.ellipse([tx - 26, cur_y - 12, tx + 26, cur_y + 18], fill=(135, 28, 28))
+                        d.ellipse([tx - 28, cur_y - 16, tx + 28, cur_y + 15], fill=(192, 42, 52), outline=(60, 30, 30), width=3)
+                        d.ellipse([tx - 10, cur_y - 6, tx - 3, cur_y - 1], fill=(245, 175, 175))
+                cheese_spots = [(265, 810), (355, 800), (455, 805), (535, 825), (275, 865), (385, 855), (485, 860), (315, 905), (415, 910), (505, 900)]
+                for ch_i, (cx_f, cy_f) in enumerate(cheese_spots):
+                    fall_y = int(min(cy_f, 380 + prog_s * 850 - ch_i * 35))
+                    if fall_y > 390:
+                        d.rounded_rectangle([cx_f - 14, fall_y - 4, cx_f + 16, fall_y + 7], radius=3, fill=(180, 130, 30))
+                        d.rounded_rectangle([cx_f - 15, fall_y - 6, cx_f + 15, fall_y + 5], radius=3, fill=(254, 224, 78))
             elif sc_type == "cook_cut":
-                d.rounded_rectangle([168, 765, 652, 985], radius=24, fill=(140, 85, 38))
+                d.rounded_rectangle([168, 765, 652, 985], radius=24, fill=(135, 80, 35))
                 d.rounded_rectangle([170, 750, 650, 970], radius=24, fill=(228, 178, 118), outline=(70, 50, 35), width=6)
-                for sl_i in range(4):
-                    sx = 250 + sl_i * 65
-                    d.ellipse([sx, 820, sx + 55, 900], fill=(225, 65, 55), outline=(50, 35, 35), width=4)
                 cut_y = int(680 + abs(math.sin(t * 9.0)) * 130)
                 kx = int(320 + ((t * 50) % 220))
                 d.polygon([(kx, cut_y), (kx + 110, cut_y), (kx + 110, cut_y + 42), (kx + 15, cut_y + 42)], fill=(215, 225, 238), outline=(40, 45, 55), width=4)
-                d.rounded_rectangle([kx + 110, cut_y + 5, kx + 185, cut_y + 32], radius=8, fill=(55, 45, 45))
-
             elif sc_type == "cook_oven":
-                d.rounded_rectangle([136, 485, 684, 938], radius=24, fill=(140, 85, 38))
+                d.rounded_rectangle([136, 485, 684, 938], radius=24, fill=(135, 80, 35))
                 d.rounded_rectangle([140, 470, 680, 920], radius=24, fill=(245, 242, 235), outline=(45, 50, 60), width=7)
                 d.rounded_rectangle([180, 520, 520, 870], radius=14, fill=(255, 215, 110), outline=(45, 50, 60), width=5)
-                d.ellipse([230, 760, 470, 850], fill=(235, 175, 85), outline=(50, 40, 30), width=4)
                 d.rounded_rectangle([545, 530, 655, 595], radius=10, fill=(25, 32, 42))
                 rem_sec = max(0, int(15 - prog_s * 15))
                 d.text((600, 562), f"0:{rem_sec:02d}", fill=(95, 240, 130), font=f_ui, anchor="mm")
-
-            elif sc_type == "pizza_done":
-                d.ellipse([168, 760, 652, 986], fill=(140, 85, 38))
+            else:
+                d.ellipse([168, 762, 652, 986], fill=(135, 80, 35))
                 d.ellipse([170, 740, 650, 970], fill=(232, 178, 95), outline=(60, 40, 25), width=6)
                 d.ellipse([205, 765, 615, 945], fill=(250, 206, 75))
                 for tx, ty in [(295, 825), (410, 810), (515, 835), (345, 895), (475, 890)]:
                     d.ellipse([tx - 28, ty - 16, tx + 28, ty + 16], fill=(195, 48, 55), outline=(60, 30, 30), width=3)
                 for bx, by in [(365, 845), (445, 865), (390, 905)]:
                     d.ellipse([bx - 16, by - 9, bx + 16, by + 9], fill=(55, 175, 75), outline=(25, 90, 35), width=2)
-                for s_i in range(4):
-                    sy_s = 710 - int((t * 55 + s_i * 30) % 140)
-                    sx_s = 300 + s_i * 65 + int(math.sin(t * 4 + s_i) * 14)
-                    d.ellipse([sx_s - 8, sy_s - 8, sx_s + 8, sy_s + 8], fill=(255, 255, 255))
-
-            else:
-                d.ellipse([285, 945, 535, 982], fill=(140, 85, 38))
-                d.polygon([(295, 540), (525, 540), (495, 870), (325, 870)], fill=(235, 245, 255), outline=(45, 50, 60), width=6)
-                d.rounded_rectangle([290, 870, 530, 965], radius=18, fill=(55, 60, 72), outline=(30, 35, 45), width=5)
-                if sc_type == "shake_milk":
-                    lvl = int(860 - prog_s * 140)
-                    d.polygon([(315, lvl), (505, lvl), (492, 865), (328, 865)], fill=(250, 250, 252))
-                    d.line([430, 430, 415, lvl], fill=(250, 250, 252), width=18)
-                elif sc_type == "shake_icecream":
-                    d.polygon([(312, 720), (508, 720), (492, 865), (328, 865)], fill=(250, 250, 252))
-                    for b_i, bx in enumerate([365, 415, 455]):
-                        by = int(min(705, 420 + prog_s * 520 - b_i * 40))
-                        d.ellipse([bx - 28, by - 24, bx + 28, by + 24], fill=(252, 238, 195), outline=(80, 70, 55), width=3)
-                else:
-                    d.polygon([(305, 620), (515, 620), (492, 865), (328, 865)], fill=(252, 235, 175))
-                    d.ellipse([395, 902, 425, 932], fill=(75, 225, 115))
-
-        elif sc_type == "porthole_view":
-            d.rectangle([0, 0, BW, floor_y], fill=(34, 42, 64))
-            px, py, pr = 410, 460, 235
-            d.ellipse([px - pr - 26, py - pr - 26, px + pr + 26, py + pr + 26], fill=(75, 88, 118), outline=(25, 30, 45), width=6)
-            d.ellipse([px - pr, py - pr, px + pr, py + pr], fill=(8, 12, 26))
-            mx = int(px + 55 - prog_s * 45)
-            d.ellipse([mx - 105, py - 115, mx + 105, py + 95], fill=(215, 220, 232))
-            for cx_m, cy_m, cr_m in [(mx - 35, py - 30, 24), (mx + 25, py + 15, 30), (mx - 10, py + 45, 18)]:
-                d.ellipse([cx_m - cr_m, cy_m - cr_m, cx_m + cr_m, cy_m + cr_m], fill=(175, 182, 198))
-            draw_human_character(d, 220, floor_y, (235, 240, 250), (190, 200, 220), (75, 50, 32), False, t, mouth_open=m1, walk=False, scale=1.15)
-            draw_human_character(d, 600, floor_y, (245, 215, 230), (210, 185, 200), (195, 105, 45), True, t, mouth_open=m2, walk=False, scale=1.15)
-
-        elif sc_type in ("cabin_prep", "launchpad", "moon_landing"):
+        else:
             for sx, sy, sr, ph in stars:
                 br = int(150 + 105 * math.sin(t * 3.2 + ph))
                 d.ellipse([sx + 50, sy, sx + 50 + sr, sy + sr], fill=(br, br, min(255, br + 30)))
-            if sc_type == "moon_landing":
-                d.ellipse([-140, 760, BW + 140, 1450], fill=(202, 208, 224))
-                jump1 = abs(math.sin(t * 2.8)) * 70
-                jump2 = abs(math.cos(t * 2.8)) * 70
-                draw_human_character(d, 300, 840 - jump1, (235, 240, 250), (190, 200, 220), (75, 50, 32), False, t, mouth_open=m1, walk=True, scale=1.1)
-                draw_human_character(d, 520, 840 - jump2, (245, 215, 230), (210, 185, 200), (195, 105, 45), True, t, mouth_open=m2, walk=True, scale=1.1)
-            else:
-                ry = int(floor_y - 140 - prog_s * 460) if sc_type == "launchpad" else 620
-                rx = 410
-                flame_h = 85 + int(25 * abs(math.sin(t * 20.0)))
-                d.polygon([(rx - 30, ry + 75), (rx + 30, ry + 75), (rx, ry + 75 + flame_h)], fill=(255, 115, 30))
-                d.rounded_rectangle([rx - 40, ry - 95, rx + 40, ry + 80], radius=34, fill=(238, 242, 252))
-                d.polygon([(rx - 40, ry - 60), (rx + 40, ry - 60), (rx, ry - 145)], fill=(225, 65, 65))
-
-        else:
-            d.rectangle([0, 0, BW, floor_y], fill=(232, 226, 214))
-            d.rounded_rectangle([100, 200, 320, 450], radius=12, fill=(135, 195, 245), outline=(255, 255, 255), width=8)
-            d.rounded_rectangle([160, 740, 660, floor_y], radius=24, fill=(85, 125, 175))
-            draw_human_character(d, 280, floor_y, (55, 130, 235), (42, 54, 82), (75, 50, 32), False, t, mouth_open=m1, walk=False, scale=1.15)
-            draw_human_character(d, 540, floor_y, (235, 95, 145), (48, 58, 86), (195, 105, 45), True, t, mouth_open=m2, walk=False, scale=1.15)
+            draw_human_character(d, 280, floor_y, (55, 130, 235), (42, 54, 82), (75, 50, 32), False, t, mouth_open=m1, scale=1.15)
+            draw_human_character(d, 540, floor_y, (235, 95, 145), (48, 58, 86), (195, 105, 45), True, t, mouth_open=m2, scale=1.15)
 
         zoom = (1.0 + 0.13 * prog_s) if zoom_dir == "in" else (1.13 - 0.13 * prog_s)
         cw, ch = int(W / zoom), int(H / zoom)
         x0, y0 = (BW - cw) // 2, (BH - ch) // 2
         final_img = img.crop((x0, y0, x0 + cw, y0 + ch)).resize((W, H), Image.LANCZOS)
         fd = ImageDraw.Draw(final_img)
-
         if words:
             chunk_size = 2
             total_chunks = max(1, math.ceil(len(words) / chunk_size))
@@ -428,7 +357,6 @@ def make_animated_2d_clip(sc, dur, c1, c2, mouth_env):
                 col = (255, 195, 45) if w_i == 0 else (255, 255, 255)
                 fd.text((W//2, y_sub), w_str.upper(), fill=col, font=f_sub, anchor="mm", stroke_width=5, stroke_fill=(0, 0, 0))
                 y_sub += 62
-
         return np.array(final_img)
 
     return VideoClip(render_frame, duration=dur)
@@ -443,7 +371,7 @@ def render_video_pipeline(topic_text, uid, prev_scenes=None, is_edit=False, prog
     out = f"video_{uid}.mp4"
     try:
         wait_if_paused(ctrl_dict)
-        if progress_cb: progress_cb(0, 1, 0, 1, "Сценарий", "Подбираю крупные планы и детали...")
+        if progress_cb: progress_cb(0, 1, 0, 1, "Сценарий", "Анализирую запрос и подбираю детали...")
         scenes, c1, c2 = build_script(topic_text, prev_scenes, is_edit)
         tot = len(scenes)
         for i, sc in enumerate(scenes, 1):
@@ -453,7 +381,7 @@ def render_video_pipeline(topic_text, uid, prev_scenes=None, is_edit=False, prog
             spk = sc.get("speaker", c1)
             v_style = sc.get("voice_style", "active_boy")
             is_girl = (spk.lower() == c2.lower()) or (v_style == "girl")
-            if progress_cb: progress_cb(i, tot, i, tot, "Озвучка", f"Озвучиваю студийным голосом ({spk})...")
+            if progress_cb: progress_cb(i, tot, i, tot, "Озвучка", f"Озвучиваю с эмоцией ({spk})...")
             make_reference_voice(sc["text"], v_style, is_girl, au)
             ac = AudioFileClip(au)
             mouth_env = get_mouth_envelope(ac, 24)
@@ -475,6 +403,13 @@ def render_video_pipeline(topic_text, uid, prev_scenes=None, is_edit=False, prog
 @st.cache_resource
 def start_telegram_bot():
     threading.Thread(target=load_direct_silero, daemon=True).start()
+    def _keep_alive():
+        while True:
+            time.sleep(240)
+            try: urllib.request.urlopen(APP_URL, timeout=10)
+            except Exception: pass
+    threading.Thread(target=_keep_alive, daemon=True).start()
+
     def _run_poll():
         while True:
             try:
@@ -483,7 +418,7 @@ def start_telegram_bot():
 
                 @bot.message_handler(commands=["start"])
                 def start_cmd(m):
-                    bot.reply_to(m, "Привет! Напиши любую тему (например: «Сделай анимацию Как готовить пиццу») — сделаю детализированную 2D-анимацию с крупными планами и живым голосом!")
+                    bot.reply_to(m, "Привет! Напиши любую тему или правку (например: «Сделай анимацию Как готовить пиццу» или «Добавь людей»)!")
 
                 @bot.message_handler(content_types=["text", "video", "photo", "document"])
                 def handle_any(m):
@@ -513,8 +448,8 @@ def start_telegram_bot():
                         else: bot.reply_to(m, "Нет приостановленного проекта.")
                         return
 
-                    has_new = any(w in low for w in ("тема", "сюжет", "рецепт", "готов", "пицц", "космос", "школ", "ситуац", "персонажи", "герои", "сделай", "анимац", "видео", "мульт"))
-                    has_edit = any(w in low for w in ("измени", "измини", "исправь", "испарвь", "поменяй", "переделай", "добавь", "убери"))
+                    has_new = any(w in low for w in ("тема", "сюжет", "рецепт", "готов", "пицц", "брауни", "космос", "школ", "ситуац", "персонажи", "герои", "сделай", "анимац", "видео", "мульт"))
+                    has_edit = any(w in low for w in ("измени", "измини", "исправь", "испарвь", "поменяй", "переделай", "добавь", "убери", "сделай более"))
                     is_edit = bool(sess["scenes"]) and (has_edit or not has_new)
 
                     if not is_edit and not is_meaningful_request(prompt_text):
@@ -527,14 +462,14 @@ def start_telegram_bot():
                     sess["ctrl"] = {"paused": False, "abort": False}
                     sess["working"] = True
                     init_sec = int(14 * get_avg_step_time())
-                    st_msg = bot.reply_to(m, f"🤔 Подбираю крупные планы, детали и живой голос...\n⏱ Прошло: 0 мин 0 сек | ⏳ Осталось: ~{init_sec // 60} мин {init_sec % 60} сек\n\n<i>Анализирую запрос...</i>", parse_mode="HTML")
+                    st_msg = bot.reply_to(m, f"🤔 Подбираю детали, эмоции и живой голос...\n⏱ Прошло: 0 мин 0 сек | ⏳ Осталось: ~{init_sec // 60} мин {init_sec % 60} сек\n\n<i>Анализирую запрос...</i>", parse_mode="HTML")
                     sess["msg_id"] = st_msg.message_id
 
                     def worker():
                         with GEN_LOCK:
                             video_file = None
                             t_start = time.monotonic()
-                            state = {"head": "📝 Пишу сценарий...", "det": "Подбираю крупные планы...", "rem": init_sec, "done": False, "last_text": ""}
+                            state = {"head": "📝 Пишу сценарий...", "det": "Подбираю детали...", "rem": init_sec, "done": False, "last_text": ""}
                             def push_status():
                                 if sess["ctrl"]["paused"] or state["done"]: return
                                 el_i = int(time.monotonic() - t_start)
@@ -573,7 +508,7 @@ def start_telegram_bot():
                                 for _ in range(3):
                                     try:
                                         with open(video_file, "rb") as v:
-                                            bot.send_video(cid, v, timeout=120, caption=f"✅ Готово! Сделано за {int(total_el) // 60} мин {int(total_el) % 60} сек.\n\nСоздать ещё (напиши тему) или изменить это (напиши «Измени...»)?")
+                                            bot.send_video(cid, v, timeout=120, caption=f"✅ Готово! Сделано за {int(total_el) // 60} мин {int(total_el) % 60} сек.\n\nСоздать ещё (напиши тему) или изменить это (напиши «Добавь людей» / «Измени...»)?")
                                         break
                                     except Exception: time.sleep(4)
                                 try: bot.delete_message(cid, st_msg.message_id)
