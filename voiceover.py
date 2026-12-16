@@ -56,17 +56,54 @@ def _write_wav(path, arr, sr=SR):
         wf.setframerate(sr)
         wf.writeframes(arr.astype(np.int16).tobytes())
 
+_silero_model = None
+
+def _get_silero():
+    global _silero_model
+    if _silero_model is not None:
+        return _silero_model
+    try:
+        import torch, urllib.request
+        pt = Path("v4_ru.pt")
+        if not pt.exists() or pt.stat().st_size < 10000000:
+            urllib.request.urlretrieve("https://silero.ai", str(pt))
+        m = torch.package.PackageImporter(str(pt)).load_pickle("tts_models", "model")
+        m.to(torch.device("cpu"))
+        _silero_model = m
+        return m
+    except Exception:
+        return None
+
 def synth_line(character, text, out_wav, tmp, gender=None):
-    import edge_tts
+    import time, edge_tts
     v_key = resolve_voice(character, gender)
     voice = VOICES[v_key]["edge"]
     mp3 = Path(tmp) / (Path(out_wav).stem + ".mp3")
-    async def go():
-        await edge_tts.Communicate(text, voice, rate="-3%").save(str(mp3))
-    loop = asyncio.new_event_loop()
-    asyncio.set_event_loop(loop)
-    loop.run_until_complete(go())
-    loop.close()
+    for attempt in range(3):
+        try:
+            async def go():
+                await edge_tts.Communicate(text, voice, rate="-3%", max_retries=4, retry_delay=2.0).save(str(mp3))
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+            loop.run_until_complete(go())
+            loop.close()
+            if mp3.exists() and mp3.stat().st_size > 200:
+                _to_wav(mp3, out_wav)
+                return
+        except Exception:
+            time.sleep(1.5)
+    silero = _get_silero()
+    if silero is not None:
+        try:
+            sp = "xenia" if VOICE_GENDER.get(v_key) == "f" else "eugene"
+            raw_w = Path(tmp) / (Path(out_wav).stem + "_sil.wav")
+            silero.save_wav(text=text, speaker=sp, sample_rate=48000, audio_path=str(raw_w))
+            _to_wav(raw_w, out_wav)
+            return
+        except Exception:
+            pass
+    from gtts import gTTS
+    gTTS(text=text, lang="ru").save(str(mp3))
     _to_wav(mp3, out_wav)
 
 def _t(sec):
