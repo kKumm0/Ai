@@ -1,8 +1,11 @@
+--extra-index-url https://pytorch.org
+torch
+omegaconf
 streamlit
 edge-tts
+gTTS
 numpy
 pillow
 moviepy==1.0.3
 imageio-ffmpeg
-requests
 pyTelegramBotAPI
