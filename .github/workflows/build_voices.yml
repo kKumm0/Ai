@@ -1,0 +1,32 @@
+name: Build voice bank
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Python-зависимости
+        run: |
+          pip install torch==2.5.1 torchaudio==2.5.1 --index-url https://pytorch.org
+          pip install demucs resemblyzer librosa soundfile numpy
+      - name: Убрать музыку и собрать голоса
+        run: python build_voice_bank.py videos anchors
+      - name: Сохранить результат в репозиторий
+        run: |
+          git config user.name "voice-bot"
+          git config user.email "voice-bot@https://github.com"
+          git add voices
+          git commit -m "Voice bank (music removed)" || echo "нечего коммитить"
+          git push
+      - uses: actions/upload-artifact@v4
+        with:
+          name: voices
+          path: voices/

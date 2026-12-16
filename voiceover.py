@@ -3,14 +3,41 @@ from pathlib import Path
 import numpy as np
 
 SR = 24000
-PAUSE = 0.28
+PAUSE = 0.25
 WORDS_PER_LINE = 3
 ORANGE = "&H0000A5FF&"
 
+CHARACTER_VOICE = {}
+VOICE_GENDER = {"male": "m", "female": "f", "incidents": "m", "mita": "f"}
 VOICES = {
-    "male":   "ru-RU-DmitryNeural",
-    "female": "ru-RU-SvetlanaNeural",
+    "male":      {"dir": "voices/male",      "edge": "ru-RU-DmitryNeural"},
+    "female":    {"dir": "voices/female",    "edge": "ru-RU-SvetlanaNeural"},
+    "incidents": {"dir": "voices/incidents", "edge": "ru-RU-DmitryNeural"},
+    "mita":      {"dir": "voices/mita",      "edge": "ru-RU-SvetlanaNeural"},
 }
+
+_assigned = {}
+_MALE_A = {"никита", "илья", "данила", "лёва", "лева", "саша", "женя", "валера", "костя", "миша", "дима", "вова", "паша", "гоша", "коля", "ваня", "петя", "серёжа", "серега", "тёма", "тема", "стёпа", "федя", "юра", "лёша", "лёня", "гена", "слава", "зига"}
+
+def guess_gender(name):
+    n = name.strip().lower()
+    if any(w in n for w in ("девоч", "мама", "бабушк", "сестр", "она")): return "f"
+    if any(w in n for w in ("мальчик", "папа", "дедушк", "брат", "он")): return "m"
+    if n in _MALE_A: return "m"
+    return "f" if n.endswith(("а", "я")) else "m"
+
+def resolve_voice(character, gender=None):
+    if character in CHARACTER_VOICE: return CHARACTER_VOICE[character]
+    if character in VOICES: return character
+    if character in _assigned: return _assigned[character]
+    g = gender or guess_gender(character)
+    pool = [v for v in VOICES if VOICE_GENDER[v] == g] or list(VOICES)
+    free = [v for v in pool if v not in _assigned.values()]
+    _assigned[character] = (free or pool)[0]
+    return _assigned[character]
+
+def reset_voices():
+    _assigned.clear()
 
 def _run(cmd):
     subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
@@ -29,13 +56,13 @@ def _write_wav(path, arr, sr=SR):
         wf.setframerate(sr)
         wf.writeframes(arr.astype(np.int16).tobytes())
 
-def synth_line(speaker, text, out_wav, tmp):
+def synth_line(character, text, out_wav, tmp, gender=None):
     import edge_tts
-    voice = VOICES.get(speaker, "ru-RU-DmitryNeural")
+    v_key = resolve_voice(character, gender)
+    voice = VOICES[v_key]["edge"]
     mp3 = Path(tmp) / (Path(out_wav).stem + ".mp3")
     async def go():
-        # Спокойная, уверенная, неспешная подача как в обучающих Shorts
-        await edge_tts.Communicate(text, voice, rate="-4%", pitch="-1Hz").save(str(mp3))
+        await edge_tts.Communicate(text, voice, rate="-3%").save(str(mp3))
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
     loop.run_until_complete(go())
@@ -47,7 +74,7 @@ def _t(sec):
     m, s = divmod(rem, 60)
     return f"{int(h)}:{int(m):02d}:{s:05.2f}"
 
-def build_ass(words, path, margin_v=210):
+def build_ass(words, path, margin_v=215):
     head = f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: 720
@@ -74,12 +101,15 @@ Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text
     Path(path).write_text(head + "\n".join(lines) + "\n", encoding="utf-8")
 
 def build_voice_and_durations(lines, tmp):
+    reset_voices()
     chunks, all_words, durs, t = [], [], [], 0.0
     gap = np.zeros(int(SR * PAUSE), dtype=np.int16)
-    for n, (speaker, text) in enumerate(lines):
+    for n, line in enumerate(lines):
+        speaker, text = line[0], line[1]
+        gender = line[2] if len(line) > 2 else None
         raw = Path(tmp) / f"line{n}_raw.wav"
         wav = Path(tmp) / f"line{n}.wav"
-        synth_line(speaker, text, raw, tmp)
+        synth_line(speaker, text, raw, tmp, gender)
         _to_wav(raw, wav)
         audio = _read_wav(wav)
         dur = len(audio) / SR
