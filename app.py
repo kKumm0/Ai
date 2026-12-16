@@ -1,4 +1,5 @@
-import os, re, json, time, math, html, random, tempfile, threading, urllib.request, requests, telebot
+import os, re, json, time, math, html, random, tempfile, threading, urllib.request, telebot
+from local_director import generate_own_script
 import numpy as np
 import streamlit as st
 from PIL import Image, ImageDraw, ImageFont
@@ -23,55 +24,8 @@ def is_meaningful_request(text):
     valid = [w for w in words if any(c in vowels for c in w) and not re.search(r"(.)\1{3,}", w)]
     return len(valid) >= 2
 
-def ask_openai_director(prompt_text, prev_scenes=None, is_edit=False):
-    sys_p = (
-        "Ты сценарист обучающего канала в стиле Kurzgesagt. Создай сценарий из 10–12 сцен (60–100 сек). "
-        "НИКОГДА не произноси слова 'Сделай анимацию', 'Тема', 'Сюжет' или текст запроса! Сразу по сути. "
-        "Используй единый голос 'male'. Выбери 'art_type' из: "
-        "'pancake_intro', 'ingredients_table', 'bowl_whisk', 'milk_pour', 'flour_sieve', 'timer_rest', 'frying_pan', 'flip_pancake', 'school_class', 'city_night', 'space_earth'. "
-        "Верни СТРОГО JSON-массив без markdown: [{\"speaker\":\"male\",\"cam\":\"zoom_in\",\"art_type\":\"pancake_intro\",\"badge\":\"ТЕГ\",\"text\":\"...\"}]"
-    )
-    user_msg = f"Сценарий: {json.dumps(prev_scenes, ensure_ascii=False)}\nПравка: {prompt_text}" if (is_edit and prev_scenes) else f"Подробный сценарий: {prompt_text}"
-    try:
-        r = requests.post("https://" + "text.pollinations.ai/openai", json={"model": "openai", "temperature": 0.7, "messages": [{"role": "system", "content": sys_p}, {"role": "user", "content": user_msg}]}, timeout=20)
-        if r.status_code == 200:
-            raw = r.json()["choices"][0]["message"]["content"].strip()
-            data = json.loads(raw[raw.find("["):raw.rfind("]")+1])
-            if isinstance(data, list) and len(data) >= 6: return data
-    except Exception: pass
-    return None
-
 def build_script(topic_text, prev_scenes=None, is_edit=False):
-    ai_res = ask_openai_director(topic_text, prev_scenes, is_edit)
-    if ai_res: return ai_res
-    if is_edit and prev_scenes:
-        for sc in prev_scenes: sc["text"] = f"{sc['text']} {topic_text}"
-        return prev_scenes
-    t = topic_text.lower()
-    if "блин" in t:
-        return [
-            {"speaker": "male", "cam": "zoom_in", "art_type": "pancake_intro", "badge": "ТОНКИЕ БЛИНЫ", "text": "Хочешь приготовить тонкие, кружевные блины, которые не рвутся и не прилипают? Разберём проверенный рецепт по шагам."},
-            {"speaker": "male", "cam": "pan_right", "art_type": "ingredients_table", "badge": "ИНГРЕДИЕНТЫ", "text": "Нам понадобятся два куриных яйца, пол-литра тёплого молока, двести граммов пшеничной муки, две ложки сахара и щепотка соли."},
-            {"speaker": "male", "cam": "zoom_in", "art_type": "bowl_whisk", "badge": "ШАГ 1 · ЯЙЦА", "text": "Разбиваем в глубокую миску два яйца, добавляем сахар и соль, тщательно взбиваем венчиком до лёгкой пенки."},
-            {"speaker": "male", "cam": "zoom_out", "art_type": "milk_pour", "badge": "ШАГ 2 · МОЛОКО", "text": "Вливаем ровно половину тёплого молока и перемешиваем. Благодаря этому в тесте никогда не будет комочков."},
-            {"speaker": "male", "cam": "pan_left", "art_type": "flour_sieve", "badge": "ШАГ 3 · МУКА", "text": "Просеиваем через сито двести граммов муки и аккуратно замешиваем густое, однородное тесто."},
-            {"speaker": "male", "cam": "zoom_in", "art_type": "milk_pour", "badge": "ШАГ 4 · МАСЛО", "text": "Постепенно доливаем оставшееся молоко до консистенции жидких сливок и добавляем две ложки растительного масла."},
-            {"speaker": "male", "cam": "zoom_out", "art_type": "timer_rest", "badge": "ШАГ 5 · ОТДЫХ", "text": "Оставляем тесто постоять пятнадцать минут, чтобы клейковина разошлась и блины стали эластичными."},
-            {"speaker": "male", "cam": "zoom_in", "art_type": "frying_pan", "badge": "ШАГ 6 · ЖАРКА", "text": "Разогреваем сковороду на среднем огне, выливаем половник теста и распределяем круговым движением по дну."},
-            {"speaker": "male", "cam": "pan_right", "art_type": "flip_pancake", "badge": "ШАГ 7 · ПЕРЕВОРОТ", "text": "Как только края подрумянились, поддеваем блин лопаткой и переворачиваем ещё на тридцать секунд."},
-            {"speaker": "male", "cam": "zoom_in", "art_type": "pancake_intro", "badge": "ПОДАЧА", "text": "Складываем блины стопкой, смазываем сливочным маслом и подаём с ягодами или сметаной. Приятного аппетита!"}
-        ]
-    if any(w in t for w in ("школ", "урок", "класс")):
-        return [
-            {"speaker": "male", "cam": "zoom_in", "art_type": "school_class", "badge": "ШКОЛА", "text": "Утренний звонок открывает учебный день: в классе готова зелёная доска, а на партах разложены тетради."},
-            {"speaker": "male", "cam": "pan_right", "art_type": "school_class", "badge": "УРОК", "text": "Каждый урок строится от простого к сложному: сначала разбирается формула, а затем закрепляется на практике."}
-        ]
-    clean = re.sub(r"(?:сделай\s+2[дd]\s+анимаци[юя]|сделай\s+анимаци[юя]|сделай\s+видео|тема\s*:|сюжет\s*:)", " ", topic_text, flags=re.I).strip()
-    return [
-        {"speaker": "male", "cam": "zoom_in", "art_type": "space_earth", "badge": "ВВЕДЕНИЕ", "text": f"Давайте подробно разберёмся, как устроено то, о чём вы спросили: {clean[:55]}."},
-        {"speaker": "male", "cam": "pan_right", "art_type": "city_night", "badge": "ДЕТАЛИ", "text": "Чтобы получить отличный результат, важно соблюдать последовательность этапов и контролировать каждую мелочь."},
-        {"speaker": "male", "cam": "zoom_out", "art_type": "space_earth", "badge": "ВЫВОД", "text": "Именно системный подход позволяет превратить сложную задачу в понятный и предсказуемый результат."}
-    ]
+    return generate_own_script(topic_text, prev_scenes, is_edit)
 
 def draw_kurzgesagt_vector_scene(art_type, BW=864, BH=1536):
     img = Image.new("RGB", (BW, BH), (246, 240, 226))
