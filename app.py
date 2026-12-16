@@ -6,6 +6,7 @@ from PIL import Image, ImageDraw, ImageFont
 if not hasattr(Image, "ANTIALIAS"): Image.ANTIALIAS = Image.LANCZOS
 from moviepy.editor import VideoClip, concatenate_videoclips
 from voiceover import build_voice_and_durations, build_ass, mux_final
+from sketch_bank import draw_rich_scene
 
 TG_TOKEN = "9038530092:AAE0qWBh9fKLDspa38_w_ObE1FYJ8YOm3pw"
 APP_URL = "https://" + "videoaiconsol.streamlit.app"
@@ -97,12 +98,11 @@ def draw_kurzgesagt_vector_scene(art_type, BW=864, BH=1536):
 
 def make_scene_clip(sc, dur, idx):
     W, H = 720, 1280
-    cam = sc.get("cam", "zoom_in")
-    badge = sc.get("badge", "").strip()
-    art = draw_kurzgesagt_vector_scene(sc.get("art_type", "pancake_intro"))
+    cam, badge, art_type = sc.get("cam", "zoom_in"), sc.get("badge", "").strip(), sc.get("art_type", "pancake_intro")
     try: f_badge = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 25)
     except Exception: f_badge = ImageFont.load_default()
     def render_frame(t):
+        art = draw_rich_scene(art_type, t, dur)
         prog = min(1.0, t / max(0.1, dur))
         ease = 0.5 - 0.5 * math.cos(prog * math.pi)
         if cam == "zoom_in": zoom, px = 1.0 + 0.14 * ease, 0.5
@@ -112,7 +112,7 @@ def make_scene_clip(sc, dur, idx):
         cw, ch = int(W / zoom), int(H / zoom)
         frame = art.crop((int((864 - cw) * px), (1536 - ch) // 2, int((864 - cw) * px) + cw, (1536 - ch) // 2 + ch)).resize((W, H), Image.LANCZOS)
         fd = ImageDraw.Draw(frame)
-        fd.rounded_rectangle([36, 985, W - 36, 1145], radius=22, fill=(14, 18, 30))
+        fd.rounded_rectangle([32, 995, W - 32, 1135], radius=22, fill=(14, 18, 30), outline=(55, 65, 88), width=3)
         if badge:
             bbox = fd.textbbox((0, 0), badge.upper(), font=f_badge)
             tw = (bbox[2] - bbox[0]) + 48
@@ -133,7 +133,7 @@ def render_video_pipeline(topic_text, uid, prev_scenes=None, is_edit=False, prog
         if progress_cb: progress_cb(0, 1, 0, 1, "Сценарий", "Пишу подробный пошаговый сценарий...")
         scenes = build_script(topic_text, prev_scenes, is_edit)
         tot = len(scenes)
-        lines = [(sc.get("speaker", "male"), sc.get("text", "")) for sc in scenes]
+        lines = [(sc.get("speaker", "male"), sc.get("text", ""), sc.get("badge", f"Сцена {k}")) for k, sc in enumerate(scenes, 1)]
         def on_v(c, t_v, msg):
             wait_if_paused(ctrl_dict)
             if progress_cb: progress_cb(c, t_v, c, t_v, "Озвучка", msg)
@@ -144,7 +144,7 @@ def render_video_pipeline(topic_text, uid, prev_scenes=None, is_edit=False, prog
         try:
             for i, (sc, dur) in enumerate(zip(scenes, durs), 1):
                 wait_if_paused(ctrl_dict)
-                if progress_cb: progress_cb(i, tot, i, tot, "Арт", f"Отрисовываю сцену {i} из {tot}...")
+                if progress_cb: progress_cb(i, tot, i, tot, "Арт", f"Сцена {i}/{tot}: {sc.get('badge', 'Отрисовка')} — {sc.get('text', '')[:42]}...")
                 clips.append(make_scene_clip(sc, dur, i))
             wait_if_paused(ctrl_dict)
             total_vid_dur = sum(durs)
@@ -183,6 +183,31 @@ def start_telegram_bot():
                         bot.reply_to(m, "Мне мало материала! Пришлите сюжет или тему.")
                         return
                     low = prompt_text.lower()
+                    if any(w in low for w in ("стоп", "остановись", "останови", "пауза", "подожди")) and len(low.split()) <= 4:
+                        if sess["working"] and sess["msg_id"]:
+                            sess["ctrl"]["paused"] = True
+                            try: bot.edit_message_text("⏸ <b>Создание приостановлено.</b>\n<i>Напиши «Продолжи» или «Отмена».</i>", cid, sess["msg_id"], parse_mode="HTML")
+                            except Exception: pass
+                            try: bot.delete_message(cid, m.message_id)
+                            except Exception: pass
+                        return
+                    if any(w in low for w in ("продолжи", "продолжай", "возобнови", "дальше")) and len(low.split()) <= 4:
+                        if sess["working"] and sess["ctrl"]["paused"] and sess["msg_id"]:
+                            sess["ctrl"]["paused"] = False
+                            try: bot.edit_message_text("▶️ <b>Продолжаю создание...</b>", cid, sess["msg_id"], parse_mode="HTML")
+                            except Exception: pass
+                            try: bot.delete_message(cid, m.message_id)
+                            except Exception: pass
+                        return
+                    if any(w in low for w in ("отмена", "отмени", "сброс")) and len(low.split()) <= 3:
+                        if sess["working"]:
+                            sess["ctrl"]["abort"] = True; sess["ctrl"]["paused"] = False
+                            if sess["msg_id"]:
+                                try: bot.edit_message_text("🛑 <b>Создание остановлено.</b>", cid, sess["msg_id"], parse_mode="HTML")
+                                except Exception: pass
+                            try: bot.delete_message(cid, m.message_id)
+                            except Exception: pass
+                        return
                     has_new = any(w in low for w in ("тема", "сюжет", "рецепт", "готов", "пицц", "блин", "космос", "школ", "урок", "что если", "сделай", "анимац", "видео", "мульт", "истори"))
                     has_edit = any(w in low for w in ("измени", "исправь", "поменяй", "переделай", "добавь", "убери"))
                     is_edit = bool(sess["scenes"]) and (has_edit or not has_new)
@@ -202,7 +227,7 @@ def start_telegram_bot():
                             t_start = time.monotonic()
                             state = {"head": "📝 Пишу сценарий...", "det": "Продумываю шаги...", "rem": 45, "done": False, "last": ""}
                             def push():
-                                if state["done"]: return
+                                if state["done"] or sess["ctrl"]["paused"]: return
                                 el = int(time.monotonic() - t_start)
                                 rem = max(0, state["rem"])
                                 txt = f"{state['head']}\n⏱ Прошло: {el // 60} мин {el % 60} сек | ⏳ Осталось: ~{rem // 60} мин {rem % 60} сек\n\n<i>{html.escape(state['det'])}</i>"
@@ -213,7 +238,7 @@ def start_telegram_bot():
                             def ticker():
                                 while not state["done"] and not sess["ctrl"]["abort"]:
                                     time.sleep(1.0)
-                                    if state["rem"] > 0: state["rem"] -= 1
+                                    if not sess["ctrl"]["paused"] and state["rem"] > 0: state["rem"] -= 1
                                     push()
                             threading.Thread(target=ticker, daemon=True).start()
                             def on_step(*args):
