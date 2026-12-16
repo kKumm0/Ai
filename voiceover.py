@@ -1,17 +1,15 @@
-import os, wave, asyncio, subprocess
+import os, re, wave, asyncio, subprocess
 from pathlib import Path
 import numpy as np
 
 SR = 24000
-PAUSE = 0.22
+PAUSE = 0.28
 WORDS_PER_LINE = 3
 ORANGE = "&H0000A5FF&"
 
 VOICES = {
-    "male":      "ru-RU-DmitryNeural",
-    "female":    "ru-RU-SvetlanaNeural",
-    "incidents": "ru-RU-DmitryNeural",
-    "mita":      "ru-RU-SvetlanaNeural",
+    "male":   "ru-RU-DmitryNeural",
+    "female": "ru-RU-SvetlanaNeural",
 }
 
 def _run(cmd):
@@ -22,8 +20,7 @@ def _to_wav(src, dst, sr=SR):
 
 def _read_wav(path):
     with wave.open(str(path), "rb") as wf:
-        frames = wf.readframes(wf.getnframes())
-        return np.frombuffer(frames, dtype=np.int16)
+        return np.frombuffer(wf.readframes(wf.getnframes()), dtype=np.int16)
 
 def _write_wav(path, arr, sr=SR):
     with wave.open(str(path), "wb") as wf:
@@ -37,7 +34,8 @@ def synth_line(speaker, text, out_wav, tmp):
     voice = VOICES.get(speaker, "ru-RU-DmitryNeural")
     mp3 = Path(tmp) / (Path(out_wav).stem + ".mp3")
     async def go():
-        await edge_tts.Communicate(text, voice, rate="+2%").save(str(mp3))
+        # Спокойная, уверенная, неспешная подача как в обучающих Shorts
+        await edge_tts.Communicate(text, voice, rate="-4%", pitch="-1Hz").save(str(mp3))
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
     loop.run_until_complete(go())
@@ -49,7 +47,7 @@ def _t(sec):
     m, s = divmod(rem, 60)
     return f"{int(h)}:{int(m):02d}:{s:05.2f}"
 
-def build_ass(words, path, margin_v=220):
+def build_ass(words, path, margin_v=210):
     head = f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: 720
@@ -57,7 +55,7 @@ PlayResY: 1280
 
 [V4+ Styles]
 Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding
-Style: Sub,DejaVu Sans,54,&H00FFFFFF,&H00FFFFFF,&H00000000,&H90000000,1,0,0,0,100,100,0,0,1,4,1,2,40,40,{margin_v},1
+Style: Sub,DejaVu Sans,52,&H00FFFFFF,&H00FFFFFF,&H00000000,&H95000000,1,0,0,0,100,100,0,0,1,4,1,2,40,40,{margin_v},1
 
 [Events]
 Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text
@@ -86,7 +84,7 @@ def build_voice_and_durations(lines, tmp):
         audio = _read_wav(wav)
         dur = len(audio) / SR
         ws = [w for w in text.split() if w.strip()]
-        weights = [max(1, len(re.sub(r"[^а-яёa-z0-9]", "", w.lower()))) for w in ws] if "re" in globals() else [max(1, len(w)) for w in ws]
+        weights = [max(1, len(re.sub(r"[^а-яёa-z0-9]", "", w.lower()))) for w in ws]
         tot_w = max(1, sum(weights))
         cur_t = 0.0
         for w, wt in zip(ws, weights):

@@ -1,7 +1,7 @@
 import os, re, io, json, time, math, html, random, tempfile, threading, urllib.parse, urllib.request, requests, telebot
 import numpy as np
 import streamlit as st
-from PIL import Image, ImageDraw, ImageFont, ImageFilter
+from PIL import Image, ImageDraw, ImageFont
 if not hasattr(Image, "ANTIALIAS"): Image.ANTIALIAS = Image.LANCZOS
 from moviepy.editor import VideoClip, concatenate_videoclips
 from voiceover import build_voice_and_durations, build_ass, mux_final
@@ -18,9 +18,9 @@ st.success("✅ Бот @VideoAI_free онлайн 24/7!")
 
 def get_avg_step_time():
     if os.path.exists(SPEED_FILE):
-        try: return float(json.load(open(SPEED_FILE)).get("sec_per_step", 2.5))
+        try: return float(json.load(open(SPEED_FILE)).get("sec_per_step", 3.0))
         except Exception: pass
-    return 2.5
+    return 3.0
 
 def save_avg_step_time(val):
     try: json.dump({"sec_per_step": round(val, 2)}, open(SPEED_FILE, "w"))
@@ -36,27 +36,26 @@ def is_meaningful_request(text):
 
 def ask_smart_director(prompt_text, prev_scenes=None, is_edit=False):
     sys_p = (
-        "Ты главный режиссёр топового YouTube/Shorts-канала в стиле Kurzgesagt / А что если. "
-        "Твоя задача: превратить запрос пользователя в увлекательный, динамичный сценарий из 8–9 насыщенных, подробно объясняющих тему сцен (по 14–20 слов на сцену, чтобы каждый этап был раскрыт глубоко, понятно и с конкретными фактами, чтобы кадры менялись каждые 3–4 секунды!). "
-        "ВАЖНО: Строго держись темы пользователя! Пиши живым, захватывающим языком с конкретными деталями, фактами и визуальными образами. "
-        "Для каждой сцены укажи: "
-        "- 'speaker': 'male' (основной харизматичный диктор) или 'female' (второй голос для диалога/акцента). "
-        "- 'cam': 'zoom_in' | 'zoom_out' | 'pan_right' | 'pan_left'. "
-        "- 'badge': короткая плашка сверху (2–3 слова ЗАГЛАВНЫМИ, например 'ДЕНЬ 1 · 07:00', 'УРОК МАТЕМАТИКИ', 'ЧТО ДАЛЬШЕ?'). "
-        "- 'visual_en': подробное описание иллюстрации на АНГЛИЙСКОМ языке в стиле Kurzgesagt flat vector 2D animation (БЕЗ текста на картинке, clean minimalist flat vector art, vibrant colors, soft shadows, rich details). "
-        "- 'text': озвучиваемый текст на русском с буквой ё и правильным смыслом. "
-        "Верни ТОЛЬКО JSON-массив без markdown: "
-        "[{'speaker':'male','cam':'zoom_in','badge':'ПЛАШКА','visual_en':'...','text':'...'}]"
+        "Ты главный сценарист и режиссёр обучающего YouTube-канала в стиле Kurzgesagt. "
+        "Твоя задача: создать ПОДРОБНЫЙ, ПОШАГОВЫЙ, УВЛЕКАТЕЛЬНЫЙ сценарий из 10–14 сцен (длительностью 60–110 секунд). "
+        "КРИТИЧЕСКИ ВАЖНО:\n"
+        "1. НИКОГДА не произноси слова 'Сделай анимацию', 'Тема', 'Сюжет' или текст запроса пользователя! Сразу начинай по делу.\n"
+        "2. Если просят рецепт (например блины, пицца, брауни) — дай РЕАЛЬНЫЙ подробный рецепт с точными граммовками, пропорциями, температурой, секретами приготовления и пошаговым процессом.\n"
+        "3. Используй ОДИН стабильный голос 'male' для всего повествования, чтобы голос не прыгал.\n"
+        "4. Для каждой сцены напиши уникальное подробное описание картинки на английском ('visual_en') строго по действию в этой сцене (без текста на картинке!).\n"
+        "Верни СТРОГО JSON-массив из 10–14 объектов без markdown:\n"
+        "[{\"speaker\":\"male\",\"cam\":\"zoom_in\",\"badge\":\"КОРОТКИЙ ТЕГ\",\"visual_en\":\"flat vector 2D illustration ...\",\"text\":\"Подробная, неспешная, обучающая фраза на русском с буквой ё\"}]"
     )
-    user_msg = f"Текущий сценарий: {json.dumps(prev_scenes, ensure_ascii=False)}\nПравка: {prompt_text}" if (is_edit and prev_scenes) else f"Создай 7-сценный динамичный сценарий строго по теме: {prompt_text}"
-    for url, mdl in [("https://" + "text.pollinations.ai/openai", "openai"), ("https://" + "api.llm7.io/v1/chat/completions", "gpt-4o-mini")]:
-        try:
-            r = requests.post(url, json={"model": mdl, "temperature": 0.75, "messages": [{"role": "system", "content": sys_p}, {"role": "user", "content": user_msg}]}, timeout=20)
-            if r.status_code == 200:
-                raw = r.json()["choices"][0]["message"]["content"].strip()
-                data = json.loads(raw[raw.find("["):raw.rfind("]")+1])
-                if isinstance(data, list) and len(data) >= 3: return data
-        except Exception: pass
+    user_msg = f"Текущий сценарий: {json.dumps(prev_scenes, ensure_ascii=False)}\nПравка: {prompt_text}" if (is_edit and prev_scenes) else f"Напиши подробный сценарий на 10–14 сцен по запросу: {prompt_text}"
+    try:
+        url = "https://" + "text.pollinations.ai/openai"
+        r = requests.post(url, json={"model": "openai", "temperature": 0.7, "messages": [{"role": "system", "content": sys_p}, {"role": "user", "content": user_msg}]}, timeout=25)
+        if r.status_code == 200:
+            raw = r.json()["choices"][0]["message"]["content"].strip()
+            data = json.loads(raw[raw.find("["):raw.rfind("]")+1])
+            if isinstance(data, list) and len(data) >= 6: return data
+    except Exception:
+        pass
     return None
 
 def build_script(topic_text, prev_scenes=None, is_edit=False):
@@ -65,78 +64,103 @@ def build_script(topic_text, prev_scenes=None, is_edit=False):
     if is_edit and prev_scenes:
         for sc in prev_scenes: sc["text"] = f"{sc['text']} {topic_text}"
         return prev_scenes
+
+    t = topic_text.lower()
+    if "блин" in t:
+        return [
+            {"speaker": "male", "cam": "zoom_in", "badge": "ТОНКИЕ БЛИНЫ",
+             "visual_en": "Stack of golden thin Russian pancakes on a white plate with berries and honey on a wooden kitchen table, flat vector 2D art, warm lighting, no text",
+             "text": "Хочешь приготовить тонкие, кружевные блины, которые не рвутся и не прилипают? Сейчас разберём точный рецепт по шагам."},
+            {"speaker": "male", "cam": "pan_right", "badge": "ИНГРЕДИЕНТЫ",
+             "visual_en": "Kitchen table with glass bowl, two eggs, bottle of milk, bag of flour, sugar and salt in flat vector 2D illustration style, clean shapes, no text",
+             "text": "Нам понадобятся два куриных яйца, пол-литра тёплого молока, двести граммов пшеничной муки, две столовые ложки сахара и щепотка соли."},
+            {"speaker": "male", "cam": "zoom_in", "badge": "ШАГ 1 · ЯЙЦА И САХАР",
+             "visual_en": "Close up of whisk beating two eggs with sugar and salt in a ceramic bowl in flat vector 2D style, soft shadows, no text",
+             "text": "Сначала разбиваем в глубокую миску два яйца, добавляем сахар и соль, после чего тщательно взбиваем венчиком до лёгкой пенки."},
+            {"speaker": "male", "cam": "zoom_out", "badge": "ШАГ 2 · ПОЛОВИНА МОЛОКА",
+             "visual_en": "Pouring milk from a glass jug into egg mixture in a bowl on kitchen counter, flat vector 2D art style, no text",
+             "text": "Вливаем ровно половину тёплого молока и перемешиваем. Это главный секрет, благодаря которому в тесте никогда не будет комочков."},
+            {"speaker": "male", "cam": "pan_left", "badge": "ШАГ 3 · ПРОСЕИВАЕМ МУКУ",
+             "visual_en": "Sifting white flour through a metal sieve into a bowl with pancake batter, flat vector 2D illustration, no text",
+             "text": "Теперь просеиваем через сито двести граммов муки и аккуратно замешиваем густое, однородное тесто без единого комочка."},
+            {"speaker": "male", "cam": "zoom_in", "badge": "ШАГ 4 · ОСТАЛЬНОЕ МОЛОКО",
+             "visual_en": "Smooth creamy pancake batter in a bowl with milk stream and spoon of vegetable oil, flat vector 2D art, no text",
+             "text": "Постепенно доливаем оставшееся молоко до консистенции жидких сливок и добавляем две столовые ложки растительного масла прямо в тесто."},
+            {"speaker": "male", "cam": "zoom_out", "badge": "ШАГ 5 · ОТДЫХ 15 МИНУТ",
+             "visual_en": "Bowl of pancake batter resting on kitchen table next to a round analog timer showing 15 minutes, flat vector 2D style, no text",
+             "text": "Оставляем тесто постоять на столе пятнадцать минут, чтобы клейковина разошлась и блины стали эластичными при переворачивании."},
+            {"speaker": "male", "cam": "zoom_in", "badge": "ШАГ 6 · ЖАРКА НА СКОВОРОДЕ",
+             "visual_en": "Black frying pan on gas stove with golden round pancake cooking and gentle steam rising, flat vector 2D art, no text",
+             "text": "Хорошо разогреваем сковороду на среднем огне, выливаем половник теста и распределяем его круговым движением по всему дну."},
+            {"speaker": "male", "cam": "pan_right", "badge": "ШАГ 7 · ПЕРЕВОРАЧИВАЕМ",
+             "visual_en": "Kitchen spatula flipping a golden brown thin pancake in mid-air above a frying pan, flat vector 2D style, no text",
+             "text": "Как только края подрумянились и стали слегка кружевными, поддеваем блин лопаткой и переворачиваем на другую сторону ещё на тридцать секунд."},
+            {"speaker": "male", "cam": "zoom_in", "badge": "ПОДАЧА К СТОЛУ",
+             "visual_en": "Tall stack of golden pancakes with melting butter square, fresh strawberries and cup of hot tea, flat vector 2D art, no text",
+             "text": "Складываем горячие блины стопкой, смазываем каждый кусочком сливочного масла и подаём с ягодами, мёдом или сметаной. Приятного аппетита!"}
+        ]
+
     clean = re.sub(r"(?:сделай\s+2[дd]\s+анимаци[юя]|сделай\s+анимаци[юя]|сделай\s+видео|тема\s*:|сюжет\s*:)", " ", topic_text, flags=re.I).strip()
     return [
-        {"speaker": "male", "cam": "zoom_in", "badge": "НАЧАЛО ИСТОРИИ",
-         "visual_en": f"Kurzgesagt flat vector 2D illustration about {clean}, vibrant minimalist style, clean shapes, no text",
-         "text": f"Представь, что прямо сейчас начинается история: {clean[:60]}."},
-        {"speaker": "female", "cam": "pan_right", "badge": "ДЕТАЛИ ВНУТРИ",
-         "visual_en": f"Detailed flat vector 2D scene showing main characters interacting with objects for {clean}, warm lighting, no text",
-         "text": "Каждая мелкая деталь здесь играет важную роль и меняет ход событий."},
-        {"speaker": "male", "cam": "zoom_out", "badge": "ГЛАВНЫЙ ПОВОРОТ",
-         "visual_en": f"Dramatic wide flat vector 2D illustration of {clean}, glowing highlights, soft shadows, no text",
-         "text": "Именно в этот момент происходит самое неожиданное развитие событий!"},
-        {"speaker": "male", "cam": "zoom_in", "badge": "ИТОГ",
-         "visual_en": f"Inspiring final flat vector 2D scene of {clean}, starry night sky, clean modern vector art, no text",
-         "text": "Вот так последовательные действия приводят к впечатляющему результату."}
+        {"speaker": "male", "cam": "zoom_in", "badge": "ВВЕДЕНИЕ",
+         "visual_en": f"Kurzgesagt flat vector 2D illustration introducing {clean}, rich colors, soft lighting, no text",
+         "text": f"Давайте подробно разберёмся, как устроено и работает то, о чём вы спросили: {clean[:55]}."},
+        {"speaker": "male", "cam": "pan_right", "badge": "ОСНОВНЫЕ ЭЛЕМЕНТЫ",
+         "visual_en": f"Detailed flat vector 2D diagram showing key components of {clean}, clean geometric shapes, no text",
+         "text": "Чтобы получить качественный результат, важно учитывать последовательность действий и базовые правила с самого первого этапа."},
+        {"speaker": "male", "cam": "zoom_out", "badge": "ПРОЦЕСС В ДЕТАЛЯХ",
+         "visual_en": f"Step by step flat vector 2D visual process of {clean}, vibrant modern illustration, no text",
+         "text": "На втором этапе все элементы соединяются в единую систему, где каждый шаг напрямую влияет на финальное качество."},
+        {"speaker": "male", "cam": "zoom_in", "badge": "ВАЖНЫЙ НЮАНС",
+         "visual_en": f"Close up flat vector 2D illustration highlighting an important detail of {clean}, glowing accents, no text",
+         "text": "Главный секрет кроется в внимании к мелочам: не спешите, контролируйте каждый этап и проверяйте промежуточный результат."},
+        {"speaker": "male", "cam": "pan_left", "badge": "ИТОГОВЫЙ РЕЗУЛЬТАТ",
+         "visual_en": f"Completed successful outcome of {clean} in polished flat vector 2D art style, warm atmosphere, no text",
+         "text": "Следуя этим простым и понятным шагам, вы гарантированно получите отличный результат с первого раза."}
     ]
 
+
 def fetch_flat_vector_art(visual_en, seed):
-    prompt = f"{visual_en}, flat vector 2D animation art style like Kurzgesagt, clean geometric shapes, soft gradients, rich background details, vertical 9:16 composition, no text, no letters, no watermark"
-    encoded = urllib.parse.quote(prompt)
-    url = f"https://pollinations.ai{encoded}?width=864&height=1536&seed={seed}&nologo=true&model=flux"
+    prompt = f"{visual_en}, Kurzgesagt flat vector 2D illustration, clean solid colors, minimalist geometric shapes, vertical 9:16, no text, no watermark"
+    url = "https://" + f"image.pollinations.ai/prompt/{urllib.parse.quote(prompt)}?width=864&height=1620&seed={seed}&nologo=true&model=flux"
     try:
-        r = requests.get(url, timeout=28)
-        if r.status_code == 200 and len(r.content) > 5000:
-            return Image.open(io.BytesIO(r.content)).convert("RGB").resize((864, 1536), Image.LANCZOS)
+        r = requests.get(url, timeout=30)
+        if r.status_code == 200 and len(r.content) > 6000:
+            im = Image.open(io.BytesIO(r.content)).convert("RGB")
+            return im.crop((0, 0, im.width, int(im.height * 0.92))).resize((864, 1536), Image.LANCZOS)
     except Exception:
         pass
-    # Стильный запасной градиентный фон в стиле Kurzgesagt (без уродливых кругов)
-    img = Image.new("RGB", (864, 1536), (18, 24, 48))
+    img = Image.new("RGB", (864, 1536), (20, 28, 54))
     d = ImageDraw.Draw(img)
     for y in range(1536):
-        c = int(20 + (y / 1536) * 35)
-        d.line([0, y, 864, y], fill=(c, c + 12, c + 45))
-    rng = random.Random(seed)
-    for _ in range(70):
-        sx, sy, sr = rng.randint(20, 840), rng.randint(40, 1100), rng.randint(2, 5)
-        d.ellipse([sx, sy, sx + sr, sy + sr], fill=(220, 235, 255))
+        c = int(20 + (y / 1536) * 40)
+        d.line([0, y, 864, y], fill=(c, c + 15, c + 50))
     return img
 
 def make_scene_clip(sc, dur, idx):
     W, H = 720, 1280
     cam = sc.get("cam", "zoom_in")
     badge = sc.get("badge", "").strip()
-    art = fetch_flat_vector_art(sc.get("visual_en", "2d flat animation scene"), 1000 + idx * 77)
-    try:
-        f_badge = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 26)
-    except Exception:
-        f_badge = ImageFont.load_default()
+    art = fetch_flat_vector_art(sc.get("visual_en", "2d flat vector scene"), 3030 + idx * 97)
+    try: f_badge = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 25)
+    except Exception: f_badge = ImageFont.load_default()
 
     def render_frame(t):
         prog = min(1.0, t / max(0.1, dur))
-        # Плавная синусоидальная кривая движения камеры (ease-in-out)
         ease = 0.5 - 0.5 * math.cos(prog * math.pi)
-        if cam == "zoom_in":
-            zoom, px = 1.0 + 0.16 * ease, 0.5
-        elif cam == "zoom_out":
-            zoom, px = 1.16 - 0.16 * ease, 0.5
-        elif cam == "pan_right":
-            zoom, px = 1.14, 0.15 + 0.70 * ease
-        else:
-            zoom, px = 1.14, 0.85 - 0.70 * ease
-
+        if cam == "zoom_in": zoom, px = 1.0 + 0.14 * ease, 0.5
+        elif cam == "zoom_out": zoom, px = 1.14 - 0.14 * ease, 0.5
+        elif cam == "pan_right": zoom, px = 1.13, 0.15 + 0.70 * ease
+        else: zoom, px = 1.13, 0.85 - 0.70 * ease
         cw, ch = int(W / zoom), int(H / zoom)
-        x0 = int((864 - cw) * px)
-        y0 = (1536 - ch) // 2
-        frame = art.crop((x0, y0, x0 + cw, y0 + ch)).resize((W, H), Image.LANCZOS)
-
+        frame = art.crop((int((864 - cw) * px), (1536 - ch) // 2, int((864 - cw) * px) + cw, (1536 - ch) // 2 + ch)).resize((W, H), Image.LANCZOS)
+        fd = ImageDraw.Draw(frame)
+        fd.rounded_rectangle([36, 985, W - 36, 1145], radius=22, fill=(14, 18, 30))
         if badge:
-            fd = ImageDraw.Draw(frame)
-            tw = len(badge) * 16 + 44
-            fd.rounded_rectangle([W//2 - tw//2, 54, W//2 + tw//2, 102], radius=14, fill=(235, 224, 195), outline=(35, 35, 42), width=3)
-            fd.text((W//2, 78), badge.upper(), fill=(28, 30, 36), font=f_badge, anchor="mm")
-
+            bbox = fd.textbbox((0, 0), badge.upper(), font=f_badge)
+            tw = (bbox[2] - bbox[0]) + 48
+            fd.rounded_rectangle([W//2 - tw//2, 54, W//2 + tw//2, 104], radius=14, fill=(238, 226, 196), outline=(35, 35, 42), width=3)
+            fd.text((W//2, 79), badge.upper(), fill=(25, 28, 34), font=f_badge, anchor="mm")
         return np.array(frame)
 
     return VideoClip(render_frame, duration=dur)
@@ -150,27 +174,24 @@ def render_video_pipeline(topic_text, uid, prev_scenes=None, is_edit=False, prog
     out = f"video_{uid}.mp4"
     with tempfile.TemporaryDirectory() as tmp:
         wait_if_paused(ctrl_dict)
-        if progress_cb: progress_cb(0, 1, 0, 1, "Сценарий", "Режиссёр пишет динамичный сценарий из 7–8 сцен...")
+        if progress_cb: progress_cb(0, 1, 0, 1, "Сценарий", "Пишу подробный обучающий сценарий...")
         scenes = build_script(topic_text, prev_scenes, is_edit)
         tot = len(scenes)
-
-        if progress_cb: progress_cb(1, tot, 1, tot, "Озвучка", "Озвучиваю реплики и расставляю тайминги слов...")
+        if progress_cb: progress_cb(1, tot, 1, tot, "Озвучка", f"Озвучиваю {tot} сцен единым дикторским голосом...")
         lines = [(sc.get("speaker", "male"), sc.get("text", "")) for sc in scenes]
         voice_wav, words, durs = build_voice_and_durations(lines, tmp)
         ass_path = os.path.join(tmp, "subs.ass")
         build_ass(words, ass_path)
-
         clips = []
         try:
             for i, (sc, dur) in enumerate(zip(scenes, durs), 1):
                 wait_if_paused(ctrl_dict)
-                if progress_cb: progress_cb(i, tot, i, tot, "Арт", f"Рисую Flat-иллюстрацию для сцены {i} из {tot}...")
+                if progress_cb: progress_cb(i, tot, i, tot, "Арт", f"Рисую иллюстрацию для сцены {i} из {tot}...")
                 clips.append(make_scene_clip(sc, dur, i))
-
             wait_if_paused(ctrl_dict)
             total_vid_dur = sum(durs)
             silent_mp4 = os.path.join(tmp, "silent.mp4")
-            if progress_cb: progress_cb(tot, tot, total_vid_dur, total_vid_dur, "Финал", f"Склеиваю {tot} сцен ({int(total_vid_dur)} сек) и накладываю оранжевые субтитры...")
+            if progress_cb: progress_cb(tot, tot, total_vid_dur, total_vid_dur, "Финал", f"Монтирую {tot} сцен ({int(total_vid_dur)} сек)...")
             concatenate_videoclips(clips, method="compose").write_videofile(silent_mp4, fps=24, codec="libx264", audio=False, logger=None)
             mux_final(silent_mp4, voice_wav, ass_path, out)
             return out, scenes, total_vid_dur
@@ -181,7 +202,6 @@ def render_video_pipeline(topic_text, uid, prev_scenes=None, is_edit=False, prog
 
 @st.cache_resource
 def start_telegram_bot():
-    os.makedirs("voices", exist_ok=True)
     def _keep_alive():
         while True:
             time.sleep(240)
@@ -197,7 +217,7 @@ def start_telegram_bot():
 
                 @bot.message_handler(commands=["start"])
                 def start_cmd(m):
-                    bot.reply_to(m, "Привет! Напиши любую тему или историю — я создам 7–8 динамичных Flat-иллюстраций с плавным движением камеры, живым голосом и субтитрами с подсветкой каждого слова!")
+                    bot.reply_to(m, "Привет! Напиши любую тему или рецепт (например: «Как готовить блины», «Что если исчезнет интернет») — сделаю подробный ролик на 1–2 минуты!")
 
                 @bot.message_handler(content_types=["text", "video", "photo", "document"])
                 def handle_any(m):
@@ -205,86 +225,48 @@ def start_telegram_bot():
                     sess = GLOBAL_SESSIONS.setdefault(cid, {"scenes": None, "ctrl": {"paused": False, "abort": False}, "working": False, "msg_id": None})
                     prompt_text = (m.caption or m.text or "").strip()
                     if not prompt_text:
-                        bot.reply_to(m, "Мне мало материала для того чтобы собрать мульт! Пожалуйста, пришлите мне больше информации: «Сюжет, тема».")
+                        bot.reply_to(m, "Мне мало материала! Пришлите сюжет или тему.")
                         return
                     low = prompt_text.lower()
-                    if any(w in low for w in ("стоп", "остановись", "останови", "пауза", "подожди")) and len(low.split()) <= 4:
-                        if sess["working"] and sess["msg_id"]:
-                            sess["ctrl"]["paused"] = True
-                            try: bot.edit_message_text("⏸ <b>Создание приостановлено.</b>\n<i>Напиши «Продолжи», чтобы возобновить.</i>", cid, sess["msg_id"], parse_mode="HTML")
-                            except Exception: pass
-                        else: bot.reply_to(m, "Сейчас ничего не создаётся.")
-                        return
-                    if any(w in low for w in ("продолжи", "продолжай", "возобнови", "дальше")) and len(low.split()) <= 4:
-                        if sess["working"] and sess["ctrl"]["paused"] and sess["msg_id"]:
-                            sess["ctrl"]["paused"] = False
-                            try: bot.edit_message_text("▶️ <b>Продолжаю создание проекта...</b>", cid, sess["msg_id"], parse_mode="HTML")
-                            except Exception: pass
-                        else: bot.reply_to(m, "Нет приостановленного проекта.")
-                        return
-
-                    has_new = any(w in low for w in ("тема", "сюжет", "рецепт", "готов", "пицц", "космос", "школ", "урок", "что если", "сделай", "анимац", "видео", "мульт", "истори"))
-                    has_edit = any(w in low for w in ("измени", "измини", "исправь", "испарвь", "поменяй", "переделай", "добавь", "убери"))
+                    has_new = any(w in low for w in ("тема", "сюжет", "рецепт", "готов", "пицц", "блин", "космос", "школ", "урок", "что если", "сделай", "анимац", "видео", "мульт", "истори"))
+                    has_edit = any(w in low for w in ("измени", "исправь", "поменяй", "переделай", "добавь", "убери"))
                     is_edit = bool(sess["scenes"]) and (has_edit or not has_new)
-
                     if not is_edit and not is_meaningful_request(prompt_text):
-                        bot.reply_to(m, "Мне мало материала для того чтобы собрать мульт! Пожалуйста, пришлите мне больше информации: «Сюжет, тема».")
+                        bot.reply_to(m, "Мне мало материала! Пришлите сюжет или тему.")
                         return
                     if sess["working"]:
                         sess["ctrl"]["abort"] = True
-                        sess["ctrl"]["paused"] = False
                         time.sleep(1.2)
                     sess["ctrl"] = {"paused": False, "abort": False}
                     sess["working"] = True
-                    init_sec = int(24 * get_avg_step_time())
-                    st_msg = bot.reply_to(m, f"🎬 Запускаю студию: пишу сценарий на 7–8 сцен, рисую Flat-арты и озвучиваю...\n⏱ Прошло: 0 мин 0 сек | ⏳ Осталось: ~{init_sec // 60} мин {init_sec % 60} сек", parse_mode="HTML")
+                    st_msg = bot.reply_to(m, "🎬 Готовлю подробный сценарий и иллюстрации...\n⏱ Прошло: 0 мин 0 сек", parse_mode="HTML")
                     sess["msg_id"] = st_msg.message_id
 
                     def worker():
                         with GEN_LOCK:
                             video_file = None
                             t_start = time.monotonic()
-                            state = {"head": "📝 Пишу сценарий...", "det": "Продумываю детали...", "rem": init_sec, "done": False, "last_text": ""}
-                            def push_status():
-                                if sess["ctrl"]["paused"] or state["done"]: return
-                                el_i = int(time.monotonic() - t_start)
-                                rem = max(0, state["rem"])
-                                txt = f"{state['head']}\n⏱ Прошло: {el_i // 60} мин {el_i % 60} сек | ⏳ Осталось: ~{rem // 60} мин {rem % 60} сек\n\n<i>{html.escape(state['det'])}</i>"
-                                if txt == state["last_text"]: return
-                                state["last_text"] = txt
-                                try: bot.edit_message_text(txt, cid, st_msg.message_id, parse_mode="HTML")
-                                except Exception: pass
-                            def ticker():
-                                while not state["done"] and not sess["ctrl"]["abort"]:
-                                    time.sleep(1.0)
-                                    if state["rem"] > 0: state["rem"] -= 1
-                                    push_status()
-                            threading.Thread(target=ticker, daemon=True).start()
+                            state = {"head": "📝 Пишу сценарий...", "det": "Продумываю шаги...", "done": False, "last": ""}
+                            def push():
+                                if state["done"]: return
+                                el = int(time.monotonic() - t_start)
+                                txt = f"{state['head']}\n⏱ Прошло: {el // 60} мин {el % 60} сек\n\n<i>{html.escape(state['det'])}</i>"
+                                if txt != state["last"]:
+                                    state["last"] = txt
+                                    try: bot.edit_message_text(txt, cid, st_msg.message_id, parse_mode="HTML")
+                                    except Exception: pass
+                            def on_step(*args):
+                                cur, tot, _, _, t_lbl, det = args[:6]
+                                state["head"] = f"🎬 Монтаж {tot} сцен..." if str(t_lbl) == "Финал" else (f"🎨 Сцена {cur} из {tot}..." if cur > 0 else "📝 Пишу сценарий...")
+                                state["det"] = str(det)
+                                push()
                             try:
-                                def on_step(*args):
-                                    cur, tot, done_m, total_m, t_lbl, detail_txt = args[:6]
-                                    if str(t_lbl) == "Финал":
-                                        state["rem"] = max(6, int(done_m * 1.4))
-                                        state["head"] = f"🎬 Финальный монтаж {tot} сцен + субтитры..."
-                                    elif cur == 0: state["head"] = "📝 Пишу сценарий..."
-                                    else:
-                                        state["rem"] = max(8, (tot - cur + 1) * 5 + 10)
-                                        state["head"] = f"🎨 Сцена {cur} из {tot}..."
-                                    state["det"] = str(detail_txt)
-                                    push_status()
                                 res = render_video_pipeline(prompt_text, cid, sess["scenes"], is_edit, on_step, sess["ctrl"])
                                 state["done"] = True
                                 video_file, sess["scenes"] = res[0], res[1]
-                                total_el = time.monotonic() - t_start
-                                if len(res) > 2 and res[2] > 0 and total_el > 5: save_avg_step_time(total_el / res[2])
-                                try: bot.edit_message_text("📤 Отправляю готовое видео...", cid, st_msg.message_id)
-                                except Exception: pass
-                                for _ in range(3):
-                                    try:
-                                        with open(video_file, "rb") as v:
-                                            bot.send_video(cid, v, timeout=120, caption=f"✅ Готово! Сделано за {int(total_el) // 60} мин {int(total_el) % 60} сек.\n\nСоздать ещё (напиши тему) или изменить это (напиши «Измени...»)?")
-                                        break
-                                    except Exception: time.sleep(4)
+                                total_el = int(time.monotonic() - t_start)
+                                with open(video_file, "rb") as v:
+                                    bot.send_video(cid, v, timeout=120, caption=f"✅ Готово! Длительность: {int(res[2])} сек (сделано за {total_el // 60} мин {total_el % 60} сек).")
                                 try: bot.delete_message(cid, st_msg.message_id)
                                 except Exception: pass
                             except Exception as e:
