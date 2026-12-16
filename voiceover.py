@@ -1,7 +1,6 @@
-import os, asyncio, subprocess, tempfile
+import os, wave, asyncio, subprocess
 from pathlib import Path
 import numpy as np
-import soundfile as sf
 
 SR = 24000
 PAUSE = 0.22
@@ -9,22 +8,33 @@ WORDS_PER_LINE = 3
 ORANGE = "&H0000A5FF&"
 
 VOICES = {
-    "male":      {"ref": "voices/male_professional.mp3", "edge": "ru-RU-DmitryNeural"},
-    "female":    {"ref": "voices/calm_female.mp3",       "edge": "ru-RU-SvetlanaNeural"},
-    "incidents": {"ref": "voices/incidents.mp3",         "edge": "ru-RU-DmitryNeural"},
-    "mita":      {"ref": "voices/mita.mp3",              "edge": "ru-RU-SvetlanaNeural"},
+    "male":      "ru-RU-DmitryNeural",
+    "female":    "ru-RU-SvetlanaNeural",
+    "incidents": "ru-RU-DmitryNeural",
+    "mita":      "ru-RU-SvetlanaNeural",
 }
-
-_whisper = None
 
 def _run(cmd):
     subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
 
 def _to_wav(src, dst, sr=SR):
-    _run(["ffmpeg", "-y", "-i", str(src), "-ac", "1", "-ar", str(sr), str(dst)])
+    _run(["ffmpeg", "-y", "-i", str(src), "-ac", "1", "-ar", str(sr), "-sample_fmt", "s16", str(dst)])
 
-def _tts_edge(text, voice, out_wav, tmp):
+def _read_wav(path):
+    with wave.open(str(path), "rb") as wf:
+        frames = wf.readframes(wf.getnframes())
+        return np.frombuffer(frames, dtype=np.int16)
+
+def _write_wav(path, arr, sr=SR):
+    with wave.open(str(path), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(arr.astype(np.int16).tobytes())
+
+def synth_line(speaker, text, out_wav, tmp):
     import edge_tts
+    voice = VOICES.get(speaker, "ru-RU-DmitryNeural")
     mp3 = Path(tmp) / (Path(out_wav).stem + ".mp3")
     async def go():
         await edge_tts.Communicate(text, voice, rate="+2%").save(str(mp3))
@@ -33,23 +43,6 @@ def _tts_edge(text, voice, out_wav, tmp):
     loop.run_until_complete(go())
     loop.close()
     _to_wav(mp3, out_wav)
-
-def synth_line(speaker, text, out_wav, tmp):
-    cfg = VOICES.get(speaker, VOICES["male"])
-    _tts_edge(text, cfg["edge"], out_wav, tmp)
-
-def word_times(wav_path):
-    global _whisper
-    try:
-        from faster_whisper import WhisperModel
-        if _whisper is None:
-            _whisper = WhisperModel("tiny", device="cpu", compute_type="int8")
-        segs, _ = _whisper.transcribe(str(wav_path), language="ru", word_timestamps=True)
-        res = [(w.word.strip(), w.start, w.end) for s in segs for w in s.words if w.word.strip()]
-        if res: return res
-    except Exception:
-        pass
-    return []
 
 def _t(sec):
     h, rem = divmod(sec, 3600)
@@ -84,26 +77,27 @@ Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text
 
 def build_voice_and_durations(lines, tmp):
     chunks, all_words, durs, t = [], [], [], 0.0
-    gap = np.zeros(int(SR * PAUSE), dtype=np.float32)
+    gap = np.zeros(int(SR * PAUSE), dtype=np.int16)
     for n, (speaker, text) in enumerate(lines):
         raw = Path(tmp) / f"line{n}_raw.wav"
         wav = Path(tmp) / f"line{n}.wav"
         synth_line(speaker, text, raw, tmp)
         _to_wav(raw, wav)
-        audio, _ = sf.read(wav, dtype="float32")
+        audio = _read_wav(wav)
         dur = len(audio) / SR
-        w_list = word_times(wav)
-        if not w_list:
-            ws = text.split()
-            step = dur / max(1, len(ws))
-            w_list = [(w, idx * step, (idx + 1) * step) for idx, w in enumerate(ws)]
-        for w, s, e in w_list:
-            all_words.append((w, s + t, e + t))
+        ws = [w for w in text.split() if w.strip()]
+        weights = [max(1, len(re.sub(r"[^а-яёa-z0-9]", "", w.lower()))) for w in ws] if "re" in globals() else [max(1, len(w)) for w in ws]
+        tot_w = max(1, sum(weights))
+        cur_t = 0.0
+        for w, wt in zip(ws, weights):
+            w_dur = dur * (wt / tot_w)
+            all_words.append((w, t + cur_t, t + cur_t + w_dur))
+            cur_t += w_dur
         chunks += [audio, gap]
         durs.append(dur + PAUSE)
         t += dur + PAUSE
     out = Path(tmp) / "voice.wav"
-    sf.write(out, np.concatenate(chunks), SR)
+    _write_wav(out, np.concatenate(chunks), SR)
     return out, all_words, durs
 
 def mux_final(silent_video, voice_wav, ass_path, out_path):

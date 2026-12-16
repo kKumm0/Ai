@@ -1,7 +1,5 @@
 streamlit
 edge-tts
-faster-whisper
-soundfile
 numpy
 pillow
 moviepy==1.0.3
