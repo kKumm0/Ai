@@ -1,4 +1,4 @@
-import os, re, io, json, time, math, html, random, tempfile, threading, urllib.parse, urllib.request, requests, telebot
+import os, re, json, time, math, html, random, tempfile, threading, urllib.request, requests, telebot
 import numpy as np
 import streamlit as st
 from PIL import Image, ImageDraw, ImageFont
@@ -10,21 +10,10 @@ TG_TOKEN = "9038530092:AAE0qWBh9fKLDspa38_w_ObE1FYJ8YOm3pw"
 APP_URL = "https://" + "videoaiconsol.streamlit.app"
 GEN_LOCK = threading.Lock()
 GLOBAL_SESSIONS = {}
-SPEED_FILE = "speed_stats.json"
 
 st.set_page_config(page_title="2D Анимация ИИ", page_icon="🎬")
 st.title("🎬 Студия 2D-анимаций")
 st.success("✅ Бот @VideoAI_free онлайн 24/7!")
-
-def get_avg_step_time():
-    if os.path.exists(SPEED_FILE):
-        try: return float(json.load(open(SPEED_FILE)).get("sec_per_step", 3.0))
-        except Exception: pass
-    return 3.0
-
-def save_avg_step_time(val):
-    try: json.dump({"sec_per_step": round(val, 2)}, open(SPEED_FILE, "w"))
-    except Exception: pass
 
 def is_meaningful_request(text):
     clean = re.sub(r"[^а-яёa-z0-9\s]", " ", text.lower()).strip()
@@ -34,117 +23,131 @@ def is_meaningful_request(text):
     valid = [w for w in words if any(c in vowels for c in w) and not re.search(r"(.)\1{3,}", w)]
     return len(valid) >= 2
 
-def ask_smart_director(prompt_text, prev_scenes=None, is_edit=False):
+def ask_openai_director(prompt_text, prev_scenes=None, is_edit=False):
     sys_p = (
-        "Ты главный сценарист и режиссёр обучающего YouTube-канала в стиле Kurzgesagt. "
-        "Твоя задача: создать ПОДРОБНЫЙ, ПОШАГОВЫЙ, УВЛЕКАТЕЛЬНЫЙ сценарий из 10–14 сцен (длительностью 60–110 секунд). "
-        "КРИТИЧЕСКИ ВАЖНО:\n"
-        "1. НИКОГДА не произноси слова 'Сделай анимацию', 'Тема', 'Сюжет' или текст запроса пользователя! Сразу начинай по делу.\n"
-        "2. Если просят рецепт (например блины, пицца, брауни) — дай РЕАЛЬНЫЙ подробный рецепт с точными граммовками, пропорциями, температурой, секретами приготовления и пошаговым процессом.\n"
-        "3. Используй ОДИН стабильный голос 'male' для всего повествования, чтобы голос не прыгал.\n"
-        "4. Для каждой сцены напиши уникальное подробное описание картинки на английском ('visual_en') строго по действию в этой сцене (без текста на картинке!).\n"
-        "Верни СТРОГО JSON-массив из 10–14 объектов без markdown:\n"
-        "[{\"speaker\":\"male\",\"cam\":\"zoom_in\",\"badge\":\"КОРОТКИЙ ТЕГ\",\"visual_en\":\"flat vector 2D illustration ...\",\"text\":\"Подробная, неспешная, обучающая фраза на русском с буквой ё\"}]"
+        "Ты сценарист обучающего канала в стиле Kurzgesagt. Создай сценарий из 10–12 сцен (60–100 сек). "
+        "НИКОГДА не произноси слова 'Сделай анимацию', 'Тема', 'Сюжет' или текст запроса! Сразу по сути. "
+        "Используй единый голос 'male'. Выбери 'art_type' из: "
+        "'pancake_intro', 'ingredients_table', 'bowl_whisk', 'milk_pour', 'flour_sieve', 'timer_rest', 'frying_pan', 'flip_pancake', 'school_class', 'city_night', 'space_earth'. "
+        "Верни СТРОГО JSON-массив без markdown: [{\"speaker\":\"male\",\"cam\":\"zoom_in\",\"art_type\":\"pancake_intro\",\"badge\":\"ТЕГ\",\"text\":\"...\"}]"
     )
-    user_msg = f"Текущий сценарий: {json.dumps(prev_scenes, ensure_ascii=False)}\nПравка: {prompt_text}" if (is_edit and prev_scenes) else f"Напиши подробный сценарий на 10–14 сцен по запросу: {prompt_text}"
+    user_msg = f"Сценарий: {json.dumps(prev_scenes, ensure_ascii=False)}\nПравка: {prompt_text}" if (is_edit and prev_scenes) else f"Подробный сценарий: {prompt_text}"
     try:
-        url = "https://" + "text.pollinations.ai/openai"
-        r = requests.post(url, json={"model": "openai", "temperature": 0.7, "messages": [{"role": "system", "content": sys_p}, {"role": "user", "content": user_msg}]}, timeout=25)
+        r = requests.post("https://" + "text.pollinations.ai/openai", json={"model": "openai", "temperature": 0.7, "messages": [{"role": "system", "content": sys_p}, {"role": "user", "content": user_msg}]}, timeout=20)
         if r.status_code == 200:
             raw = r.json()["choices"][0]["message"]["content"].strip()
             data = json.loads(raw[raw.find("["):raw.rfind("]")+1])
             if isinstance(data, list) and len(data) >= 6: return data
-    except Exception:
-        pass
+    except Exception: pass
     return None
 
 def build_script(topic_text, prev_scenes=None, is_edit=False):
-    ai_res = ask_smart_director(topic_text, prev_scenes, is_edit)
+    ai_res = ask_openai_director(topic_text, prev_scenes, is_edit)
     if ai_res: return ai_res
     if is_edit and prev_scenes:
         for sc in prev_scenes: sc["text"] = f"{sc['text']} {topic_text}"
         return prev_scenes
-
     t = topic_text.lower()
     if "блин" in t:
         return [
-            {"speaker": "male", "cam": "zoom_in", "badge": "ТОНКИЕ БЛИНЫ",
-             "visual_en": "Stack of golden thin Russian pancakes on a white plate with berries and honey on a wooden kitchen table, flat vector 2D art, warm lighting, no text",
-             "text": "Хочешь приготовить тонкие, кружевные блины, которые не рвутся и не прилипают? Сейчас разберём точный рецепт по шагам."},
-            {"speaker": "male", "cam": "pan_right", "badge": "ИНГРЕДИЕНТЫ",
-             "visual_en": "Kitchen table with glass bowl, two eggs, bottle of milk, bag of flour, sugar and salt in flat vector 2D illustration style, clean shapes, no text",
-             "text": "Нам понадобятся два куриных яйца, пол-литра тёплого молока, двести граммов пшеничной муки, две столовые ложки сахара и щепотка соли."},
-            {"speaker": "male", "cam": "zoom_in", "badge": "ШАГ 1 · ЯЙЦА И САХАР",
-             "visual_en": "Close up of whisk beating two eggs with sugar and salt in a ceramic bowl in flat vector 2D style, soft shadows, no text",
-             "text": "Сначала разбиваем в глубокую миску два яйца, добавляем сахар и соль, после чего тщательно взбиваем венчиком до лёгкой пенки."},
-            {"speaker": "male", "cam": "zoom_out", "badge": "ШАГ 2 · ПОЛОВИНА МОЛОКА",
-             "visual_en": "Pouring milk from a glass jug into egg mixture in a bowl on kitchen counter, flat vector 2D art style, no text",
-             "text": "Вливаем ровно половину тёплого молока и перемешиваем. Это главный секрет, благодаря которому в тесте никогда не будет комочков."},
-            {"speaker": "male", "cam": "pan_left", "badge": "ШАГ 3 · ПРОСЕИВАЕМ МУКУ",
-             "visual_en": "Sifting white flour through a metal sieve into a bowl with pancake batter, flat vector 2D illustration, no text",
-             "text": "Теперь просеиваем через сито двести граммов муки и аккуратно замешиваем густое, однородное тесто без единого комочка."},
-            {"speaker": "male", "cam": "zoom_in", "badge": "ШАГ 4 · ОСТАЛЬНОЕ МОЛОКО",
-             "visual_en": "Smooth creamy pancake batter in a bowl with milk stream and spoon of vegetable oil, flat vector 2D art, no text",
-             "text": "Постепенно доливаем оставшееся молоко до консистенции жидких сливок и добавляем две столовые ложки растительного масла прямо в тесто."},
-            {"speaker": "male", "cam": "zoom_out", "badge": "ШАГ 5 · ОТДЫХ 15 МИНУТ",
-             "visual_en": "Bowl of pancake batter resting on kitchen table next to a round analog timer showing 15 minutes, flat vector 2D style, no text",
-             "text": "Оставляем тесто постоять на столе пятнадцать минут, чтобы клейковина разошлась и блины стали эластичными при переворачивании."},
-            {"speaker": "male", "cam": "zoom_in", "badge": "ШАГ 6 · ЖАРКА НА СКОВОРОДЕ",
-             "visual_en": "Black frying pan on gas stove with golden round pancake cooking and gentle steam rising, flat vector 2D art, no text",
-             "text": "Хорошо разогреваем сковороду на среднем огне, выливаем половник теста и распределяем его круговым движением по всему дну."},
-            {"speaker": "male", "cam": "pan_right", "badge": "ШАГ 7 · ПЕРЕВОРАЧИВАЕМ",
-             "visual_en": "Kitchen spatula flipping a golden brown thin pancake in mid-air above a frying pan, flat vector 2D style, no text",
-             "text": "Как только края подрумянились и стали слегка кружевными, поддеваем блин лопаткой и переворачиваем на другую сторону ещё на тридцать секунд."},
-            {"speaker": "male", "cam": "zoom_in", "badge": "ПОДАЧА К СТОЛУ",
-             "visual_en": "Tall stack of golden pancakes with melting butter square, fresh strawberries and cup of hot tea, flat vector 2D art, no text",
-             "text": "Складываем горячие блины стопкой, смазываем каждый кусочком сливочного масла и подаём с ягодами, мёдом или сметаной. Приятного аппетита!"}
+            {"speaker": "male", "cam": "zoom_in", "art_type": "pancake_intro", "badge": "ТОНКИЕ БЛИНЫ", "text": "Хочешь приготовить тонкие, кружевные блины, которые не рвутся и не прилипают? Разберём проверенный рецепт по шагам."},
+            {"speaker": "male", "cam": "pan_right", "art_type": "ingredients_table", "badge": "ИНГРЕДИЕНТЫ", "text": "Нам понадобятся два куриных яйца, пол-литра тёплого молока, двести граммов пшеничной муки, две ложки сахара и щепотка соли."},
+            {"speaker": "male", "cam": "zoom_in", "art_type": "bowl_whisk", "badge": "ШАГ 1 · ЯЙЦА", "text": "Разбиваем в глубокую миску два яйца, добавляем сахар и соль, тщательно взбиваем венчиком до лёгкой пенки."},
+            {"speaker": "male", "cam": "zoom_out", "art_type": "milk_pour", "badge": "ШАГ 2 · МОЛОКО", "text": "Вливаем ровно половину тёплого молока и перемешиваем. Благодаря этому в тесте никогда не будет комочков."},
+            {"speaker": "male", "cam": "pan_left", "art_type": "flour_sieve", "badge": "ШАГ 3 · МУКА", "text": "Просеиваем через сито двести граммов муки и аккуратно замешиваем густое, однородное тесто."},
+            {"speaker": "male", "cam": "zoom_in", "art_type": "milk_pour", "badge": "ШАГ 4 · МАСЛО", "text": "Постепенно доливаем оставшееся молоко до консистенции жидких сливок и добавляем две ложки растительного масла."},
+            {"speaker": "male", "cam": "zoom_out", "art_type": "timer_rest", "badge": "ШАГ 5 · ОТДЫХ", "text": "Оставляем тесто постоять пятнадцать минут, чтобы клейковина разошлась и блины стали эластичными."},
+            {"speaker": "male", "cam": "zoom_in", "art_type": "frying_pan", "badge": "ШАГ 6 · ЖАРКА", "text": "Разогреваем сковороду на среднем огне, выливаем половник теста и распределяем круговым движением по дну."},
+            {"speaker": "male", "cam": "pan_right", "art_type": "flip_pancake", "badge": "ШАГ 7 · ПЕРЕВОРОТ", "text": "Как только края подрумянились, поддеваем блин лопаткой и переворачиваем ещё на тридцать секунд."},
+            {"speaker": "male", "cam": "zoom_in", "art_type": "pancake_intro", "badge": "ПОДАЧА", "text": "Складываем блины стопкой, смазываем сливочным маслом и подаём с ягодами или сметаной. Приятного аппетита!"}
         ]
-
+    if any(w in t for w in ("школ", "урок", "класс")):
+        return [
+            {"speaker": "male", "cam": "zoom_in", "art_type": "school_class", "badge": "ШКОЛА", "text": "Утренний звонок открывает учебный день: в классе готова зелёная доска, а на партах разложены тетради."},
+            {"speaker": "male", "cam": "pan_right", "art_type": "school_class", "badge": "УРОК", "text": "Каждый урок строится от простого к сложному: сначала разбирается формула, а затем закрепляется на практике."}
+        ]
     clean = re.sub(r"(?:сделай\s+2[дd]\s+анимаци[юя]|сделай\s+анимаци[юя]|сделай\s+видео|тема\s*:|сюжет\s*:)", " ", topic_text, flags=re.I).strip()
     return [
-        {"speaker": "male", "cam": "zoom_in", "badge": "ВВЕДЕНИЕ",
-         "visual_en": f"Kurzgesagt flat vector 2D illustration introducing {clean}, rich colors, soft lighting, no text",
-         "text": f"Давайте подробно разберёмся, как устроено и работает то, о чём вы спросили: {clean[:55]}."},
-        {"speaker": "male", "cam": "pan_right", "badge": "ОСНОВНЫЕ ЭЛЕМЕНТЫ",
-         "visual_en": f"Detailed flat vector 2D diagram showing key components of {clean}, clean geometric shapes, no text",
-         "text": "Чтобы получить качественный результат, важно учитывать последовательность действий и базовые правила с самого первого этапа."},
-        {"speaker": "male", "cam": "zoom_out", "badge": "ПРОЦЕСС В ДЕТАЛЯХ",
-         "visual_en": f"Step by step flat vector 2D visual process of {clean}, vibrant modern illustration, no text",
-         "text": "На втором этапе все элементы соединяются в единую систему, где каждый шаг напрямую влияет на финальное качество."},
-        {"speaker": "male", "cam": "zoom_in", "badge": "ВАЖНЫЙ НЮАНС",
-         "visual_en": f"Close up flat vector 2D illustration highlighting an important detail of {clean}, glowing accents, no text",
-         "text": "Главный секрет кроется в внимании к мелочам: не спешите, контролируйте каждый этап и проверяйте промежуточный результат."},
-        {"speaker": "male", "cam": "pan_left", "badge": "ИТОГОВЫЙ РЕЗУЛЬТАТ",
-         "visual_en": f"Completed successful outcome of {clean} in polished flat vector 2D art style, warm atmosphere, no text",
-         "text": "Следуя этим простым и понятным шагам, вы гарантированно получите отличный результат с первого раза."}
+        {"speaker": "male", "cam": "zoom_in", "art_type": "space_earth", "badge": "ВВЕДЕНИЕ", "text": f"Давайте подробно разберёмся, как устроено то, о чём вы спросили: {clean[:55]}."},
+        {"speaker": "male", "cam": "pan_right", "art_type": "city_night", "badge": "ДЕТАЛИ", "text": "Чтобы получить отличный результат, важно соблюдать последовательность этапов и контролировать каждую мелочь."},
+        {"speaker": "male", "cam": "zoom_out", "art_type": "space_earth", "badge": "ВЫВОД", "text": "Именно системный подход позволяет превратить сложную задачу в понятный и предсказуемый результат."}
     ]
 
-
-def fetch_flat_vector_art(visual_en, seed):
-    prompt = f"{visual_en}, Kurzgesagt flat vector 2D illustration, clean solid colors, minimalist geometric shapes, vertical 9:16, no text, no watermark"
-    url = "https://" + f"image.pollinations.ai/prompt/{urllib.parse.quote(prompt)}?width=864&height=1620&seed={seed}&nologo=true&model=flux"
-    try:
-        r = requests.get(url, timeout=30)
-        if r.status_code == 200 and len(r.content) > 6000:
-            im = Image.open(io.BytesIO(r.content)).convert("RGB")
-            return im.crop((0, 0, im.width, int(im.height * 0.92))).resize((864, 1536), Image.LANCZOS)
-    except Exception:
-        pass
-    img = Image.new("RGB", (864, 1536), (20, 28, 54))
+def draw_kurzgesagt_vector_scene(art_type, BW=864, BH=1536):
+    img = Image.new("RGB", (BW, BH), (246, 240, 226))
     d = ImageDraw.Draw(img)
-    for y in range(1536):
-        c = int(20 + (y / 1536) * 40)
-        d.line([0, y, 864, y], fill=(c, c + 15, c + 50))
+    if art_type in ("pancake_intro", "ingredients_table", "bowl_whisk", "milk_pour", "flour_sieve", "timer_rest", "frying_pan", "flip_pancake"):
+        d.rectangle([0, 0, BW, 880], fill=(248, 242, 228))
+        d.rounded_rectangle([75, 175, 290, 410], radius=18, fill=(142, 205, 248), outline=(255, 255, 255), width=10)
+        d.line([182, 175, 182, 410], fill=(255, 255, 255), width=7)
+        d.line([75, 292, 290, 292], fill=(255, 255, 255), width=7)
+        d.rectangle([450, 245, 785, 265], fill=(195, 135, 72))
+        for j_i, j_col in enumerate([(235, 82, 75), (248, 195, 55), (75, 165, 238), (85, 195, 105)]):
+            jx = 470 + j_i * 78
+            d.rounded_rectangle([jx, 170, jx + 54, 245], radius=12, fill=j_col)
+        d.rectangle([0, 880, BW, BH], fill=(208, 138, 68))
+        d.rectangle([0, 880, BW, 896], fill=(230, 160, 88))
+        if art_type == "pancake_intro":
+            d.ellipse([175, 855, 689, 985], fill=(165, 102, 46))
+            d.ellipse([185, 835, 679, 965], fill=(252, 252, 255), outline=(215, 220, 230), width=5)
+            for layer in range(8):
+                ly = 895 - layer * 16
+                d.ellipse([235, ly - 24, 629, ly + 24], fill=(235, 168, 62), outline=(195, 128, 38), width=3)
+            d.rounded_rectangle([395, 745, 469, 775], radius=6, fill=(255, 235, 115))
+            for bx, by in [(345, 765), (505, 770), (425, 785)]:
+                d.ellipse([bx - 18, by - 14, bx + 18, by + 14], fill=(225, 48, 62))
+                d.ellipse([bx - 8, by - 18, bx + 8, by - 10], fill=(65, 180, 75))
+        elif art_type == "ingredients_table":
+            d.rounded_rectangle([180, 620, 290, 910], radius=24, fill=(245, 250, 255), outline=(180, 200, 220), width=5)
+            d.rectangle([205, 575, 265, 620], fill=(75, 155, 235))
+            d.rounded_rectangle([560, 650, 710, 910], radius=18, fill=(242, 228, 198), outline=(195, 175, 140), width=5)
+            d.ellipse([365, 845, 425, 915], fill=(245, 215, 175))
+            d.ellipse([435, 845, 495, 915], fill=(245, 215, 175))
+        elif art_type in ("bowl_whisk", "milk_pour", "flour_sieve"):
+            d.pieslice([260, 700, 604, 960], start=0, end=180, fill=(85, 155, 225), outline=(55, 115, 180), width=6)
+            d.ellipse([265, 815, 599, 855], fill=(252, 232, 165))
+            if art_type == "milk_pour":
+                d.line([432, 520, 432, 830], fill=(255, 255, 255), width=24)
+            elif art_type == "flour_sieve":
+                d.rounded_rectangle([320, 640, 544, 675], radius=12, fill=(185, 195, 210))
+                for sx in range(345, 525, 22): d.line([sx, 675, sx, 815], fill=(255, 252, 245), width=4)
+            else:
+                d.line([432, 830, 530, 610], fill=(165, 175, 190), width=12)
+        elif art_type == "timer_rest":
+            d.pieslice([180, 720, 460, 940], start=0, end=180, fill=(85, 155, 225))
+            d.ellipse([510, 690, 710, 890], fill=(255, 255, 255), outline=(55, 65, 80), width=8)
+            d.pieslice([525, 705, 695, 875], start=270, end=360, fill=(245, 115, 65))
+        else:
+            d.rectangle([220, 860, 610, 940], fill=(65, 72, 85))
+            d.rectangle([230, 800, 600, 845], fill=(45, 50, 60))
+            d.rounded_rectangle([600, 795, 760, 820], radius=12, fill=(45, 50, 60))
+            by_off = -110 if art_type == "flip_pancake" else 0
+            d.ellipse([255, 795 + by_off, 575, 830 + by_off], fill=(238, 172, 65), outline=(195, 125, 35), width=4)
+    elif art_type == "school_class":
+        d.rectangle([0, 0, BW, 980], fill=(236, 242, 232))
+        d.rectangle([0, 980, BW, BH], fill=(188, 148, 95))
+        d.rounded_rectangle([140, 210, 724, 540], radius=16, fill=(36, 92, 62), outline=(145, 95, 50), width=12)
+        d.line([200, 290, 450, 290], fill=(240, 248, 240), width=5)
+        d.line([200, 350, 560, 350], fill=(240, 248, 240), width=5)
+        d.rectangle([200, 820, 664, 855], fill=(215, 155, 85))
+    else:
+        d.rectangle([0, 0, BW, BH], fill=(16, 22, 46))
+        rng = random.Random(42)
+        for _ in range(85):
+            sx, sy, sr = rng.randint(20, 840), rng.randint(40, 1100), rng.randint(2, 5)
+            d.ellipse([sx, sy, sx + sr, sy + sr], fill=(225, 238, 255))
+        d.ellipse([232, 420, 632, 820], fill=(35, 115, 215), outline=(75, 165, 250), width=12)
+        d.ellipse([310, 490, 440, 610], fill=(75, 185, 95))
+        d.ellipse([450, 580, 570, 710], fill=(75, 185, 95))
     return img
 
 def make_scene_clip(sc, dur, idx):
     W, H = 720, 1280
     cam = sc.get("cam", "zoom_in")
     badge = sc.get("badge", "").strip()
-    art = fetch_flat_vector_art(sc.get("visual_en", "2d flat vector scene"), 3030 + idx * 97)
+    art = draw_kurzgesagt_vector_scene(sc.get("art_type", "pancake_intro"))
     try: f_badge = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 25)
     except Exception: f_badge = ImageFont.load_default()
-
     def render_frame(t):
         prog = min(1.0, t / max(0.1, dur))
         ease = 0.5 - 0.5 * math.cos(prog * math.pi)
@@ -162,7 +165,6 @@ def make_scene_clip(sc, dur, idx):
             fd.rounded_rectangle([W//2 - tw//2, 54, W//2 + tw//2, 104], radius=14, fill=(238, 226, 196), outline=(35, 35, 42), width=3)
             fd.text((W//2, 79), badge.upper(), fill=(25, 28, 34), font=f_badge, anchor="mm")
         return np.array(frame)
-
     return VideoClip(render_frame, duration=dur)
 
 def wait_if_paused(ctrl_dict):
@@ -174,24 +176,26 @@ def render_video_pipeline(topic_text, uid, prev_scenes=None, is_edit=False, prog
     out = f"video_{uid}.mp4"
     with tempfile.TemporaryDirectory() as tmp:
         wait_if_paused(ctrl_dict)
-        if progress_cb: progress_cb(0, 1, 0, 1, "Сценарий", "Пишу подробный обучающий сценарий...")
+        if progress_cb: progress_cb(0, 1, 0, 1, "Сценарий", "Пишу подробный пошаговый сценарий...")
         scenes = build_script(topic_text, prev_scenes, is_edit)
         tot = len(scenes)
-        if progress_cb: progress_cb(1, tot, 1, tot, "Озвучка", f"Озвучиваю {tot} сцен единым дикторским голосом...")
         lines = [(sc.get("speaker", "male"), sc.get("text", "")) for sc in scenes]
-        voice_wav, words, durs = build_voice_and_durations(lines, tmp)
+        def on_v(c, t_v, msg):
+            wait_if_paused(ctrl_dict)
+            if progress_cb: progress_cb(c, t_v, c, t_v, "Озвучка", msg)
+        voice_wav, words, durs = build_voice_and_durations(lines, tmp, on_v)
         ass_path = os.path.join(tmp, "subs.ass")
         build_ass(words, ass_path)
         clips = []
         try:
             for i, (sc, dur) in enumerate(zip(scenes, durs), 1):
                 wait_if_paused(ctrl_dict)
-                if progress_cb: progress_cb(i, tot, i, tot, "Арт", f"Рисую иллюстрацию для сцены {i} из {tot}...")
+                if progress_cb: progress_cb(i, tot, i, tot, "Арт", f"Отрисовываю сцену {i} из {tot}...")
                 clips.append(make_scene_clip(sc, dur, i))
             wait_if_paused(ctrl_dict)
             total_vid_dur = sum(durs)
             silent_mp4 = os.path.join(tmp, "silent.mp4")
-            if progress_cb: progress_cb(tot, tot, total_vid_dur, total_vid_dur, "Финал", f"Монтирую {tot} сцен ({int(total_vid_dur)} сек)...")
+            if progress_cb: progress_cb(tot, tot, total_vid_dur, total_vid_dur, "Финал", f"Монтирую {tot} сцен ({int(total_vid_dur)} сек) и накладываю субтитры...")
             concatenate_videoclips(clips, method="compose").write_videofile(silent_mp4, fps=24, codec="libx264", audio=False, logger=None)
             mux_final(silent_mp4, voice_wav, ass_path, out)
             return out, scenes, total_vid_dur
@@ -208,17 +212,14 @@ def start_telegram_bot():
             try: urllib.request.urlopen(APP_URL, timeout=10)
             except Exception: pass
     threading.Thread(target=_keep_alive, daemon=True).start()
-
     def _run_poll():
         while True:
             try:
                 bot = telebot.TeleBot(TG_TOKEN)
                 bot.remove_webhook()
-
                 @bot.message_handler(commands=["start"])
                 def start_cmd(m):
-                    bot.reply_to(m, "Привет! Напиши любую тему или рецепт (например: «Как готовить блины», «Что если исчезнет интернет») — сделаю подробный ролик на 1–2 минуты!")
-
+                    bot.reply_to(m, "Привет! Напиши любую тему или рецепт (например: «Как готовить блины») — сделаю подробный 2D-ролик с правильными ударениями и живым таймером!")
                 @bot.message_handler(content_types=["text", "video", "photo", "document"])
                 def handle_any(m):
                     cid = m.chat.id
@@ -239,25 +240,42 @@ def start_telegram_bot():
                         time.sleep(1.2)
                     sess["ctrl"] = {"paused": False, "abort": False}
                     sess["working"] = True
-                    st_msg = bot.reply_to(m, "🎬 Готовлю подробный сценарий и иллюстрации...\n⏱ Прошло: 0 мин 0 сек", parse_mode="HTML")
+                    st_msg = bot.reply_to(m, "🎬 Запускаю студию...\n⏱ Прошло: 0 мин 0 сек | ⏳ Осталось: ~0 мин 45 сек\n\n<i>Анализирую тему...</i>", parse_mode="HTML")
                     sess["msg_id"] = st_msg.message_id
-
                     def worker():
                         with GEN_LOCK:
                             video_file = None
                             t_start = time.monotonic()
-                            state = {"head": "📝 Пишу сценарий...", "det": "Продумываю шаги...", "done": False, "last": ""}
+                            state = {"head": "📝 Пишу сценарий...", "det": "Продумываю шаги...", "rem": 45, "done": False, "last": ""}
                             def push():
                                 if state["done"]: return
                                 el = int(time.monotonic() - t_start)
-                                txt = f"{state['head']}\n⏱ Прошло: {el // 60} мин {el % 60} сек\n\n<i>{html.escape(state['det'])}</i>"
+                                rem = max(0, state["rem"])
+                                txt = f"{state['head']}\n⏱ Прошло: {el // 60} мин {el % 60} сек | ⏳ Осталось: ~{rem // 60} мин {rem % 60} сек\n\n<i>{html.escape(state['det'])}</i>"
                                 if txt != state["last"]:
                                     state["last"] = txt
                                     try: bot.edit_message_text(txt, cid, st_msg.message_id, parse_mode="HTML")
                                     except Exception: pass
+                            def ticker():
+                                while not state["done"] and not sess["ctrl"]["abort"]:
+                                    time.sleep(1.0)
+                                    if state["rem"] > 0: state["rem"] -= 1
+                                    push()
+                            threading.Thread(target=ticker, daemon=True).start()
                             def on_step(*args):
-                                cur, tot, _, _, t_lbl, det = args[:6]
-                                state["head"] = f"🎬 Монтаж {tot} сцен..." if str(t_lbl) == "Финал" else (f"🎨 Сцена {cur} из {tot}..." if cur > 0 else "📝 Пишу сценарий...")
+                                cur, tot, done_m, _, t_lbl, det = args[:6]
+                                lbl = str(t_lbl)
+                                if lbl == "Финал":
+                                    state["rem"] = max(8, int(done_m * 0.45))
+                                    state["head"] = f"🎬 Финальный монтаж {tot} сцен + субтитры..."
+                                elif lbl == "Озвучка":
+                                    state["rem"] = max(12, tot * 2 + (tot - cur))
+                                    state["head"] = f"🎙 Озвучка {cur} из {tot}..."
+                                elif cur == 0:
+                                    state["head"] = "📝 Пишу подробный сценарий..."
+                                else:
+                                    state["rem"] = max(6, (tot - cur + 1) * 2 + 8)
+                                    state["head"] = f"🎨 Отрисовка сцены {cur} из {tot}..."
                                 state["det"] = str(det)
                                 push()
                             try:
@@ -265,6 +283,8 @@ def start_telegram_bot():
                                 state["done"] = True
                                 video_file, sess["scenes"] = res[0], res[1]
                                 total_el = int(time.monotonic() - t_start)
+                                try: bot.edit_message_text("📤 Отправляю готовое видео...", cid, st_msg.message_id)
+                                except Exception: pass
                                 with open(video_file, "rb") as v:
                                     bot.send_video(cid, v, timeout=120, caption=f"✅ Готово! Длительность: {int(res[2])} сек (сделано за {total_el // 60} мин {total_el % 60} сек).")
                                 try: bot.delete_message(cid, st_msg.message_id)
@@ -279,13 +299,10 @@ def start_telegram_bot():
                                 sess["working"] = False
                                 sess["msg_id"] = None
                                 if video_file and os.path.exists(video_file): os.remove(video_file)
-
                     threading.Thread(target=worker, daemon=True).start()
-
                 bot.polling(none_stop=True, timeout=30)
             except Exception:
                 time.sleep(3)
-
     threading.Thread(target=_run_poll, daemon=True).start()
     return True
 
