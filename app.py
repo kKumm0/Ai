@@ -109,6 +109,16 @@ def build_universal_scenario(topic_text, prev_data=None, is_edit=False, status_c
     _save_kb(key, res)
     return res
 
+W, H, SR = 720, 1280, 44100
+FPS = 18
+VOICE = "ru-RU-DmitryNeural"
+FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+
+@lru_cache(None)
+def font(s):
+    try: return ImageFont.truetype(FONT, s)
+    except Exception: return ImageFont.load_default()
+
 def draw_soft_shadow(base_im, box, alpha=85):
     sh = Image.new("RGBA", base_im.size, (0, 0, 0, 0))
     sd = ImageDraw.Draw(sh)
