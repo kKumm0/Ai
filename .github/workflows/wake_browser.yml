@@ -1,0 +1,24 @@
+name: Wake Streamlit Browser
+on:
+  schedule:
+    - cron: '*/30 * * * *'
+  workflow_dispatch:
+jobs:
+  wake:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Open app in headless browser
+        run: |
+          npx playwright install chromium --with-deps
+          node -e '
+            const { chromium } = require("playwright");
+            (async () => {
+              const browser = await chromium.launch();
+              const page = await browser.newPage();
+              await page.goto("https://streamlit.app", { waitUntil: "networkidle", timeout: 60000 });
+              const btn = await page.$("button:has-text(\"Yes, get this app back up!\")");
+              if (btn) { await btn.click(); await page.waitForTimeout(15000); }
+              await page.waitForTimeout(5000);
+              await browser.close();
+            })();
+          '
