@@ -192,11 +192,16 @@ def start_telegram_bot():
                             def tick():
                                 while not st_d["done"] and not sess["ctrl"]["abort"]:
                                     time.sleep(1.0)
-                                    if not sess["ctrl"]["paused"] and st_d["r"] > 0: st_d["r"] -= 1
+                                    if not sess["ctrl"]["paused"]:
+                                        if st_d["r"] > 1:
+                                            st_d["r"] -= 1
+                                        else:
+                                            # Если таймер дошёл до нуля, динамически корректируем оценку, не замирая на 0
+                                            st_d["r"] = 12
                                     push()
                             threading.Thread(target=tick, daemon=True).start()
                             def on_s(c, tot, lbl, det):
-                                st_d["h"] = f"🎙 Озвучка {c}/{tot}..." if lbl == "Озвучка" else (f"🎨 Отрисовка {c}/{tot}..." if c > 0 else "📝 Сценарий...")
+                                st_d["h"] = "🧠 Рассуждаю над темой..." if lbl == "Рассуждение" else (f"🎙 Озвучка {c}/{tot}..." if lbl == "Озвучка" else f"🎨 Отрисовка {c}/{tot}...")
                                 st_d["r"] = max(4, (tot - c + 1) * 2); st_d["d"] = det; push()
                             try:
                                 vf, sess["data"], dur = run_pipeline(pt, cid, sess["data"], is_edit, on_s, sess["ctrl"])
