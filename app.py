@@ -39,34 +39,11 @@ def is_meaningful_request(text):
         if re.search(r"(.)\1{2,}", w) or re.search(r"[бвгджзйклмнпрстфхцчшщ]{4,}", w) or re.search(r"[аеёиоуыэюя]{4,}", w): return False
     return True
 
-def _simplify_for_kid(raw_txt):
-    t = re.sub(r"\([^)]*\)|\[[^\]]*\]", "", raw_txt)
-    t = re.sub(r"\b(?:является|представляет собой|характеризуется|обусловлен[ао]?|вследствие|посредством|компонент[а-я]*|узл[а-я]*|элемент[а-я]*|структур[а-я]*)\b", "это", t, flags=re.I)
-    t = re.sub(r"\s+", " ", t).strip()
-    sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", t) if 12 < len(s.strip()) < 160]
-    return " ".join(sents[:3])
-
-def _fetch_wiki_simple(query):
-    try:
-        clean_q = re.sub(r"^(?:как\s+устроен[ао]?|что\s+такое|расскажи\s+про|объясни|почему|зачем|как\s+работает)\s+", "", query.strip(), flags=re.I).strip()
-        s_url = "https://wikipedia.org" + urllib.parse.quote(clean_q) + "&format=json&utf8=1"
-        r = requests.get(s_url, headers={"User-Agent": "Mozilla/5.0 (VideoAIStudio)"}, timeout=6)
-        hits = r.json().get("query", {}).get("search", [])
-        if not hits: return ""
-        title = hits[0]["title"]
-        e_url = "https://wikipedia.org" + urllib.parse.quote(title) + "&format=json&utf8=1"
-        r2 = requests.get(e_url, headers={"User-Agent": "Mozilla/5.0 (VideoAIStudio)"}, timeout=6)
-        pages = r2.json().get("query", {}).get("pages", {})
-        for pg in pages.values():
-            raw = pg.get("extract", "").strip()
-            if raw: return _simplify_for_kid(raw)
-    except Exception: pass
-    return ""
-
 def _ask_free_ai(sys_p, user_p):
     headers = {"User-Agent": "Mozilla/5.0", "Content-Type": "application/json"}
+    ep = "https://" + "text.pollinations.ai" + "/openai"
     try:
-        r = requests.post("https://pollinations.ai", headers=headers,
+        r = requests.post(ep, headers=headers,
                           json={"model": "openai", "temperature": 0.65, "messages": [{"role": "system", "content": sys_p}, {"role": "user", "content": user_p}]}, timeout=25)
         if r.status_code == 200 and "{" in r.text:
             raw = r.json()["choices"][0]["message"]["content"]
@@ -74,7 +51,8 @@ def _ask_free_ai(sys_p, user_p):
     except Exception: pass
     try:
         q = urllib.parse.quote(f"{sys_p}\n\nЗАПРОС: {user_p}")
-        r = requests.get(f"https://pollinations.ai{q}?model=openai", headers={"User-Agent": "Mozilla/5.0"}, timeout=25)
+        ep2 = "https://" + "text.pollinations.ai/" + q + "?model=openai"
+        r = requests.get(ep2, headers={"User-Agent": "Mozilla/5.0"}, timeout=25)
         if r.status_code == 200 and "{" in r.text:
             return json.loads(r.text[r.text.find("{"):r.text.rfind("}") + 1])
     except Exception: pass
@@ -98,39 +76,49 @@ def build_scenario(topic_text, prev_data=None, is_edit=False, status_cb=None):
     elif any(w in t for w in surv_kw): mode = "SURVIVAL"
     else: mode = "EXPLAIN"
 
-    if status_cb: status_cb(f"🧠 Думаю над темой «{subj[:30]}»: подбираю простой и понятный рассказ...")
-    wiki_facts = _fetch_wiki_simple(subj) if mode == "EXPLAIN" else ""
+    if status_cb: status_cb(f"🧠 Разбираю суть «{subj[:30]}»: продумываю детали и последовательность...")
 
     sys_p = (
-        f"Ты добрый рассказчик с указкой. Режим: {mode}.\n"
-        "ГЛАВНОЕ ПРАВИЛО: ОБЪЯСНЯЙ ТАК ПРОСТО И ПОНЯТНО, ЧТОБЫ ПОНЯЛ ДАЖЕ 7-ЛЕТНИЙ РЕБЁНОК!\n"
-        "ЗАПРЕЩЕНЫ сложные термины, формулы, сухие фразы из Википедии и слова 'узлы', 'компоненты', 'структура'. Используй простые жизненные сравнения.\n"
-        "1. Режим COOK: только продукты с граммами и пошаговая готовка. 'hero_type' строго 'none' (если не просили человека).\n"
-        "2. Режим SURVIVAL: начни первую сцену строго со слов 'Представь, что...', затем понятные шаги спасения и запреты.\n"
-        "3. Режим EXPLAIN: рассказчик в очках и с указкой ('mood': 'smart', 'pose': 'walk_front') простым детским языком объясняет, как всё работает внутри ('action': 'smart_board' или 'volcano_cutaway').\n"
+        f"Ты сценарист обучающих 2D-анимаций. Режим: {mode}.\n"
+        "СТРОГИЕ ЗАПРЕТЫ:\n"
+        "- НИКОГДА не начинай со слов 'Сегодня мы разберём', 'Давай разберёмся что такое...' и не повторяй название темы в лоб!\n"
+        "- НИКОГДА не говори слово 'пропорции', 'цепочка', 'узлы', 'компоненты'!\n"
+        "ПРАВИЛА ПО РЕЖИМАМ:\n"
+        "1. COOK (готовка): сразу начинай действие! Говори живую последовательность с точными граммами (например: 'Берём два яйца, разбиваем в миску, всыпаем двести граммов муки и вливаем пол-литра молока...'). 'hero_type' строго 'none' (если не просили человека).\n"
+        "2. SURVIVAL (выживание): начни первую сцену строго со слов 'Представь, что...', затем реальные действия спасения и запреты.\n"
+        "3. EXPLAIN (объяснение): рассказчик стоит у учебной доски ('mood': 'smart', 'pose': 'point_board') и водит указкой по схеме, объясняя простым понятным языком самую суть — откуда берётся сила, тепло или давление внутри.\n"
         "4. 'place': 'kitchen' | 'table_top' | 'volcano' | 'savanna' | 'forest' | 'city' | 'room_to_corridor' | 'workshop'.\n"
         "5. 'view': 'side' | 'top_down' | 'closeup'. 'cam': 'fly_over' | 'follow_hero' | 'zoom_in' | 'pan_right'.\n"
-        "6. 'action': 'smart_board' | 'volcano_cutaway' | 'pancake_cook' | 'burger_build' | 'chop_board' | 'blender_mix' | 'take_products' | 'wild_beast' | 'wall_cover' | 'phone_112'.\n"
+        "6. 'action': 'board_volcano' | 'board_diagram' | 'pancake_cook' | 'burger_build' | 'chop_board' | 'blender_mix' | 'take_products' | 'wild_beast' | 'wall_cover' | 'phone_112'.\n"
         "Верни СТРОГО JSON без markdown:\n"
-        "{\"scenes\":[{\"label\":\"ШАГ 1\",\"place\":\"workshop\",\"view\":\"side\",\"cam\":\"zoom_in\",\"hero_type\":\"guy\",\"pose\":\"walk_front\",\"action\":\"smart_board\",\"mood\":\"smart\",\"text\":\"...\"}]}"
+        "{\"scenes\":[{\"label\":\"ШАГ 1\",\"place\":\"workshop\",\"view\":\"side\",\"cam\":\"zoom_in\",\"hero_type\":\"guy\",\"pose\":\"point_board\",\"action\":\"board_diagram\",\"mood\":\"smart\",\"text\":\"...\"}]}"
     )
 
-    user_q = f"Запрос пользователя: {topic_text}" + (f"\nОпорный смысл (перескажи совсем просто, как ребёнку!): {wiki_facts}" if wiki_facts else "")
-    data = _ask_free_ai(sys_p, user_q)
+    data = _ask_free_ai(sys_p, f"Создай 4-5 сцен по запросу: {topic_text}")
     if data and isinstance(data.get("scenes"), list) and len(data["scenes"]) >= 3:
         if mode == "COOK" and not has_person:
             for sc in data["scenes"]: sc["hero_type"] = "none"
         return data
 
+    # Резервный синтезатор без штампов и без слова "пропорции"
     if mode == "COOK":
         ht = "guy" if has_person else "none"
+        if "блин" in t:
+            return {"scenes": [
+                {"label": "ШАГ 1 · ЯЙЦА И МОЛОКО", "place": "kitchen", "view": "side", "cam": "zoom_in", "hero_type": ht, "pose": "stand", "action": "take_products", "mood": "happy",
+                 "text": "Берём два яйца, разбиваем в глубокую миску, добавляем тридцать граммов сахара, щепотку соли и вливаем двести пятьдесят миллилитров тёплого молока."},
+                {"label": "ШАГ 2 · МУКА И МАСЛО", "place": "table_top", "view": "top_down", "cam": "pan_right", "hero_type": "none", "pose": "stand", "action": "blender_mix", "mood": "calm",
+                 "text": "Просеиваем двести граммов пшеничной муки, тщательно размешиваем до гладкости, затем доливаем ещё двести пятьдесят миллилитров молока и две ложки масла."},
+                {"label": "ШАГ 3 · ЖАРКА БЛИНОВ", "place": "kitchen", "view": "closeup", "cam": "zoom_in", "hero_type": ht, "pose": "stand", "action": "pancake_cook", "mood": "happy",
+                 "text": "Выливаем половник жидкого теста на раскалённую сковороду, ждём сорок секунд до румяных краёв и переворачиваем лопаткой!"}
+            ]}
         return {"scenes": [
-            {"label": "БЕРЁМ ПРОДУКТЫ", "place": "kitchen", "view": "side", "cam": "zoom_in", "hero_type": ht, "pose": "stand", "action": "take_products", "mood": "happy",
-             "text": f"Достаём свежие продукты в точных пропорциях, чтобы приготовить вкусное блюдо — {subj}."},
-            {"label": "ПОДГОТОВКА", "place": "table_top", "view": "top_down", "cam": "pan_right", "hero_type": "none", "pose": "stand", "action": "chop_board", "mood": "calm",
-             "text": "Аккуратно нарезаем и смешиваем ингредиенты в правильном порядке, чтобы всё получилось нежным и сочным."},
-            {"label": "ГОТОВКА И ПОДАЧА", "place": "kitchen", "view": "closeup", "cam": "zoom_in", "hero_type": ht, "pose": "stand", "action": "burger_build" if "бургер" in t else "pancake_cook", "mood": "happy",
-             "text": f"Доводим «{subj}» до румяной готовности и сразу подаём к столу!"}
+            {"label": "ШАГ 1 · ПРОДУКТЫ", "place": "kitchen", "view": "side", "cam": "zoom_in", "hero_type": ht, "pose": "stand", "action": "take_products", "mood": "happy",
+             "text": f"Берём триста граммов основных свежих продуктов для блюда «{subj}», промываем в прохладной воде и выкладываем на стол."},
+            {"label": "ШАГ 2 · НАРЕЗКА И ЗАМЕС", "place": "table_top", "view": "top_down", "cam": "pan_right", "hero_type": "none", "pose": "stand", "action": "chop_board", "mood": "calm",
+             "text": "Нарезаем ингредиенты ровными кусочками по полтора сантиметра, добавляем пять граммов соли, специи и две ложки масла."},
+            {"label": "ШАГ 3 · ГОТОВКА", "place": "kitchen", "view": "closeup", "cam": "zoom_in", "hero_type": ht, "pose": "stand", "action": "burger_build" if "бургер" in t else "pancake_cook", "mood": "happy",
+             "text": f"Обжариваем и доводим до готовности двенадцать минут на среднем огне, после чего сразу подаём к столу!"}
         ]}
 
     if mode == "SURVIVAL":
@@ -139,30 +127,31 @@ def build_scenario(topic_text, prev_data=None, is_edit=False, status_cb=None):
         sit = re.sub(r"^(?:что\s+делать[,\s]+если|как\s+(?:мне\s+|нам\s+)?(?:выжить|спастись)(?:\s+если|\s+при)?)\s*", "", clean, flags=re.I).strip() or clean
         return {"scenes": [
             {"label": "СИТУАЦИЯ", "place": pl, "view": "side", "cam": "fly_over", "hero_type": "guy", "pose": "stand", "action": act, "mood": "scared",
-             "text": f"Представь, что {sit}! Главное сейчас — не пугаться и сделать правильный первый шаг."},
-            {"label": "ЧЕГО ДЕЛАТЬ НЕЛЬЗЯ", "place": pl, "view": "top_down", "cam": "pan_right", "hero_type": "none", "pose": "stand", "action": act, "mood": "calm",
-             "text": "Никогда не убегай в панике и не поворачивайся спиной — резкие движения только привлекают опасность."},
-            {"label": "КАК СПАСТИСЬ", "place": "room_to_corridor" if pl == "city" else pl, "view": "side", "cam": "follow_hero", "hero_type": "girl", "pose": "run", "action": "wall_cover", "mood": "calm",
-             "text": "Спокойно отойди в безопасное укрытие и сразу позвони спасателям по номеру сто двенадцать!"}
+             "text": f"Представь, что {sit}! Главное сейчас — не паниковать и сделать правильный первый шаг."},
+            {"label": "ЗАПРЕТЫ", "place": pl, "view": "top_down", "cam": "pan_right", "hero_type": "none", "pose": "stand", "action": act, "mood": "calm",
+             "text": "Никогда не поворачивайся спиной и не бросайся бежать — резкие движения только провоцируют угрозу."},
+            {"label": "СПАСЕНИЕ", "place": "room_to_corridor" if pl == "city" else pl, "view": "side", "cam": "follow_hero", "hero_type": "girl", "pose": "run", "action": "wall_cover", "mood": "calm",
+             "text": "Медленно отступай в безопасное укрытие и сразу позвони спасателям по номеру сто двенадцать!"}
         ]}
 
-    pl = "volcano" if "вулкан" in t else ("forest" if any(w in t for w in ("природ", "дерев", "животн", "дожд", "гроз", "облак", "небо")) else "workshop")
-    act = "volcano_cutaway" if "вулкан" in t else "smart_board"
-    if wiki_facts:
-        sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", wiki_facts) if len(s.strip()) > 12]
-        scenes = []
-        views = ["side", "closeup", "top_down"]
-        for idx_s, s_txt in enumerate(sents[:3]):
-            scenes.append({"label": f"ШАГ {idx_s + 1}", "place": pl, "view": views[idx_s % 3], "cam": "zoom_in", "hero_type": "guy" if idx_s != 2 else "girl", "pose": "walk_front", "action": act, "mood": "smart", "text": s_txt})
-        return {"scenes": scenes}
-
+    is_volc = "вулкан" in t
+    act = "board_volcano" if is_volc else "board_diagram"
+    if is_volc:
+        return {"scenes": [
+            {"label": "ЯДРО И МАГМА", "place": "volcano", "view": "side", "cam": "zoom_in", "hero_type": "guy", "pose": "point_board", "action": "board_volcano", "mood": "smart",
+             "text": "Глубоко под землёй ядро планеты раскаляется до тысяч градусов, плавит камни и превращает их в огненную магму."},
+            {"label": "РОСТ ДАВЛЕНИЯ", "place": "volcano", "view": "closeup", "cam": "pan_right", "hero_type": "guy", "pose": "point_board", "action": "board_volcano", "mood": "smart",
+             "text": "Внутри магмы скапливаются горячие газы — они давят вверх, словно пробка в закрытой бутылке с газировкой."},
+            {"label": "ИЗВЕРЖЕНИЕ ЛАВЫ", "place": "volcano", "view": "side", "cam": "zoom_out", "hero_type": "guy", "pose": "point_board", "action": "board_volcano", "mood": "smart",
+             "text": "Когда давление пробивает вершину горы, раскалённая магма вырывается наружу потоками лавы и пепла!"}
+        ]}
     return {"scenes": [
-        {"label": "ПРОСТЫМИ СЛОВАМИ", "place": pl, "view": "side", "cam": "zoom_in", "hero_type": "guy", "pose": "walk_front", "action": act, "mood": "smart",
-         "text": f"Смотри на указку! Чтобы понять, как работает {subj}, представь простую цепочку: сначала внутри собирается сила или тепло."},
-        {"label": "ЧТО ПРОИСХОДИТ ВНУТРИ", "place": pl, "view": "closeup", "cam": "pan_right", "hero_type": "guy", "pose": "walk_front", "action": act, "mood": "smart",
-         "text": f"Потом эта сила толкает внутренние части вперёд, как вода толкает колесо мельницы, и запускает весь процесс."},
-        {"label": "ВОТ И ВЕСЬ СЕКРЕТ", "place": pl, "view": "top_down", "cam": "zoom_out", "hero_type": "none", "pose": "stand", "action": act, "mood": "smart",
-         "text": f"Когда всё срабатывает по очереди, мы видим результат! Вот так просто устроен {subj}."}
+        {"label": "ОТКУДА БЕРЁТСЯ СИЛА", "place": "workshop", "view": "side", "cam": "zoom_in", "hero_type": "guy", "pose": "point_board", "action": act, "mood": "smart",
+         "text": f"Внутри «{subj}» всё начинается с источника энергии — тепла, давления или электрического заряда, который запускает движение."},
+        {"label": "ЧТО ПРОИСХОДИТ ВНУТРИ", "place": "workshop", "view": "closeup", "cam": "pan_right", "hero_type": "guy", "pose": "point_board", "action": act, "mood": "smart",
+         "text": f"Эта энергия устремляется по внутренним каналам, заставляя рабочие части двигаться и передавать усилие дальше."},
+        {"label": "ГЛАВНЫЙ РЕЗУЛЬТАТ", "place": "workshop", "view": "side", "cam": "zoom_out", "hero_type": "guy", "pose": "point_board", "action": act, "mood": "smart",
+         "text": f"В итоге накопленная сила превращается в полезную работу на выходе — именно так и действует {subj}!"}
     ]}
 
 def draw_soft_shadow(base_im, box, alpha=95):
@@ -185,7 +174,6 @@ def background(place, view, seed):
             for tx in range(0, BW, 110): d.line((tx, 0, tx, BH), fill=(176, 112, 50), width=5)
             d.rectangle((55, 250, 310, 505), fill=(235, 85, 95))
             d.ellipse((610, 260, 890, 540), fill=(252, 252, 255), outline=(200, 208, 222), width=6)
-        elif place == "volcano": d.rectangle((0, 0, BW, BH), fill=(58, 48, 46))
         elif place == "workshop":
             d.rectangle((0, 0, BW, BH), fill=(28, 68, 118))
             for gx in range(0, BW, 50): d.line((gx, 0, gx, BH), fill=(48, 95, 152), width=2)
@@ -205,21 +193,14 @@ def background(place, view, seed):
         d.rounded_rectangle((610, 845, 850, 1085), 12, fill=(42, 48, 58), outline=K, width=5)
         d.rectangle((0, 1180, BW, BH), fill=(198, 132, 66))
         d.rectangle((0, 1180, BW, 1204), fill=(235, 168, 95))
-    elif place == "volcano":
-        t_grad = np.linspace(0, 1, 1180)[:, None, None]
-        sky = (np.array((28, 24, 42)) * (1 - t_grad) + np.array((115, 52, 46)) * t_grad).repeat(BW, 1).astype("uint8")
-        im.paste(Image.fromarray(sky), (0, 0))
-        d.rectangle((0, 1180, BW, BH), fill=(48, 40, 44))
+    elif place in ("volcano", "workshop"):
+        # Светлая учебная аудитория / лаборатория, где справа висит большая доска
+        d.rectangle((0, 0, BW, 1180), fill=(234, 238, 228))
+        d.rectangle((0, 1180, BW, BH), fill=(182, 142, 92))
     elif place == "savanna":
         d.rectangle((0, 0, BW, 1180), fill=(246, 178, 88))
         d.ellipse((680, 180, 850, 350), fill=(255, 245, 175))
-        d.rectangle((690, 720, 720, 1020), fill=(92, 62, 38))
-        d.ellipse((550, 650, 860, 745), fill=(72, 118, 54))
         d.rectangle((0, 1180, BW, BH), fill=(198, 128, 56))
-    elif place == "workshop":
-        d.rectangle((0, 0, BW, 1180), fill=(36, 46, 66))
-        for gx in range(70, BW - 70, 65): d.line((gx, 240, gx, 950), fill=(52, 66, 92), width=2)
-        d.rectangle((0, 1180, BW, BH), fill=(115, 92, 68))
     elif place == "room_to_corridor":
         d.rectangle((0, 0, 480, 1180), fill=(228, 222, 206))
         d.rectangle((465, 190, 515, 1180), fill=(72, 78, 92))
@@ -239,8 +220,8 @@ def background(place, view, seed):
     return im
 
 @lru_cache(128)
-def hero(hero_type, mood, mouth, blink, pose="stand", step=0):
-    S = 2; im = Image.new("RGBA", (380 * S, 520 * S)); d = ImageDraw.Draw(im)
+def hero(hero_type, mood, mouth, blink, pose="stand", step=0, ptr_phase=0):
+    S = 2; im = Image.new("RGBA", (440 * S, 520 * S)); d = ImageDraw.Draw(im)
     K, skin = (30, 22, 28), (248, 196, 154)
     styles = {"guy": {"shirt": (48, 138, 102), "pants": (48, 60, 96), "hair": (132, 76, 40)}, "girl": {"shirt": (215, 75, 95), "pants": (55, 55, 75), "hair": (65, 42, 32)}}
     st = styles.get(hero_type, styles["guy"])
@@ -254,14 +235,16 @@ def hero(hero_type, mood, mouth, blink, pose="stand", step=0):
     box(d.ellipse, (112 - leg_off, 470, 174 - leg_off, 505), (40, 40, 48))
     box(d.ellipse, (188 + leg_off, 470, 250 + leg_off, 505), (40, 40, 48))
     box(d.ellipse, (92, 255 + dy, 268, 450 + dy // 2), st["shirt"])
-    if mood == "smart":
+    if mood == "smart" or pose == "point_board":
+        # Герой спокойно стоит у доски и плавно водит длинной указкой по рисунку на доске!
         box(d.ellipse, (68, 300, 108, 410), st["shirt"])
-        d.line((258 * S, 315 * S, 325 * S, 225 * S), fill=K, width=36 * S)
-        d.line((258 * S, 315 * S, 325 * S, 225 * S), fill=st["shirt"], width=24 * S)
-        box(d.ellipse, (310, 205, 342, 238), skin)
-        # Учебная указка с красным наконечником в руке рассказчика!
-        d.line((326 * S, 220 * S, 378 * S, 55 * S), fill=(185, 125, 62), width=10 * S)
-        d.ellipse((370 * S, 44 * S, 386 * S, 62 * S), fill=(235, 55, 55), outline=K, width=2 * S)
+        hand_y = int(245 + math.sin(ptr_phase * 0.4) * 35)
+        tip_y = int(120 + math.sin(ptr_phase * 0.4) * 85)
+        d.line((258 * S, 315 * S, 320 * S, hand_y * S), fill=K, width=36 * S)
+        d.line((258 * S, 315 * S, 320 * S, hand_y * S), fill=st["shirt"], width=24 * S)
+        box(d.ellipse, (305, hand_y - 16, 338, hand_y + 16), skin)
+        d.line((322 * S, hand_y * S, 430 * S, tip_y * S), fill=(185, 125, 62), width=9 * S)
+        d.ellipse((422 * S, (tip_y - 8) * S, 438 * S, (tip_y + 8) * S), fill=(235, 55, 55), outline=K, width=2 * S)
     else:
         for x in (68, 252): box(d.ellipse, (x, 300, x + 40, 410), st["shirt"])
     box(d.ellipse, (62, 50 + dy, 298, 290 + dy), skin)
@@ -282,27 +265,60 @@ def hero(hero_type, mood, mouth, blink, pose="stand", step=0):
     if mouth: box(d.ellipse, (158, 222 + dy, 202, 222 + dy + 14 * mouth), (110, 30, 40), width=4 * S)
     elif mood in ("happy", "smart"): d.arc((145 * S, (200 + dy) * S, 215 * S, (250 + dy) * S), 20, 160, fill=K, width=6 * S)
     else: d.line((160 * S, (240 + dy) * S, 200 * S, (240 + dy) * S), fill=K, width=6 * S)
-    return im.resize((380, 520), Image.LANCZOS)
+    return im.resize((440, 520), Image.LANCZOS)
 
 def draw_particles_and_objects(d, im, place, action, view, t, dur, seed):
     prog = min(1.0, t / max(0.1, dur))
     K = (25, 22, 30)
-    if action == "smart_board":
-        draw_soft_shadow(im, (180, 1050, 780, 1110), alpha=105)
-        d.rounded_rectangle((200, 540, 760, 1065), 34, fill=(38, 86, 62), outline=(165, 110, 55), width=12)
-        d.line((280, 760, 680, 760), fill=(255, 225, 95), width=10)
-        ix = int(280 + ((t * 1.2) % 1.0) * 400)
-        d.ellipse((ix - 18, 742, ix + 18, 778), fill=(255, 110, 65), outline="white", width=4)
-        for bx, col, lbl_n in [(280, (75, 165, 245), "1"), (480, (245, 165, 55), "2"), (680, (85, 215, 125), "3")]:
-            d.ellipse((bx - 52, 830, bx + 52, 934), fill=col, outline="white", width=5)
-            d.text((bx, 882), lbl_n, font=font(44), fill="white", anchor="mm")
-    elif action == "volcano_cutaway":
-        draw_soft_shadow(im, (80, 1145, 880, 1215), alpha=110)
-        d.polygon([(110, 1180), (415, 440), (480, 440), (480, 1180)], fill=(96, 80, 78))
-        d.polygon([(480, 440), (545, 440), (850, 1180), (480, 1180)], fill=(66, 54, 54))
-        d.polygon([(110, 1180), (415, 440), (545, 440), (850, 1180)], outline=K, width=7)
-        d.ellipse((300, 1010, 660, 1250), fill=(235, 62, 22), outline=(255, 195, 65), width=6)
-        d.polygon([(442, 1050), (455, 440), (505, 440), (518, 1050)], fill=(255, 135, 32))
+    if action in ("board_volcano", "volcano_cutaway"):
+        # Большая зелёная доска справа, на которой нарисован ДЕТАЛИЗИРОВАННЫЙ ВУЛКАН в разрезе с подписями!
+        draw_soft_shadow(im, (330, 290, 920, 930), alpha=80)
+        d.rounded_rectangle((340, 280, 910, 910), 22, fill=(34, 82, 58), outline=(155, 102, 50), width=14)
+        # Детализированный конус вулкана в разрезе со слоями пород
+        d.polygon([(400, 840), (585, 450), (665, 450), (850, 840)], fill=(108, 86, 78), outline=(240, 245, 240), width=4)
+        d.polygon([(435, 840), (595, 510), (655, 510), (815, 840)], fill=(84, 68, 66))
+        # Подземное раскалённое ядро и очаг магмы
+        pulse = int(10 * math.sin(t * 5))
+        d.ellipse((515 - pulse, 745 - pulse, 735 + pulse, 865 + pulse), fill=(245, 72, 24), outline=(255, 210, 65), width=4)
+        d.text((625, 805), "ЯДРО И МАГМА", font=font(20), fill="white", anchor="mm")
+        # Центральное жерло и боковые трещины с поднимающейся магмой
+        d.polygon([(605, 760), (612, 450), (638, 450), (645, 760)], fill=(255, 145, 35))
+        d.line((615, 650, 520, 610), fill=(255, 130, 30), width=8)
+        d.line((635, 600, 735, 565), fill=(255, 130, 30), width=8)
+        # Потоки лавы по склонам, облако пепла и стрелки давления
+        d.polygon([(585, 450), (505, 650), (530, 660), (602, 470)], fill=(255, 95, 25))
+        d.polygon([(665, 450), (745, 660), (720, 670), (648, 470)], fill=(255, 95, 25))
+        d.ellipse((530, 330, 720, 425), fill=(185, 195, 205))
+        d.text((785, 430), "ЛАВА И ПЕПЕЛ", font=font(18), fill=(255, 225, 110), anchor="mm")
+        d.text((465, 550), "ДАВЛЕНИЕ ГАЗОВ", font=font(18), fill=(145, 225, 255), anchor="mm")
+    elif action in ("board_diagram", "smart_board", "inside_process"):
+        # Большая зелёная доска справа с наглядной схемой процесса изнутри
+        draw_soft_shadow(im, (330, 290, 920, 930), alpha=80)
+        d.rounded_rectangle((340, 280, 910, 910), 22, fill=(34, 82, 58), outline=(155, 102, 50), width=14)
+        d.line((420, 580, 830, 580), fill=(255, 225, 95), width=10)
+        ix = int(420 + ((t * 1.1) % 1.0) * 410)
+        d.ellipse((ix - 18, 562, ix + 18, 598), fill=(255, 105, 55), outline="white", width=4)
+        for bx, col, txt_b in [(440, (75, 165, 245), "ИСТОЧНИК"), (625, (245, 165, 55), "ПРОЦЕСС"), (810, (85, 215, 125), "РЕЗУЛЬТАТ")]:
+            d.ellipse((bx - 56, 660, bx + 56, 772), fill=col, outline="white", width=5)
+            d.text((bx, 815), txt_b, font=font(18), fill="white", anchor="mm")
+    elif action == "take_products":
+        # Продукты на столе с ЧЁТКИМИ ПОДПИСЯМИ на упаковках (МОЛОКО, МУКА 200г, САХАР) + яйца!
+        draw_soft_shadow(im, (250, 1145, 740, 1205), alpha=95)
+        # Бутылка молока с надписью МОЛОКО
+        d.rounded_rectangle((270, 900, 385, 1175), 22, fill=(235, 248, 255), outline=K, width=5)
+        d.rectangle((302, 860, 353, 900), fill=(68, 152, 235), outline=K, width=4)
+        d.rectangle((278, 995, 377, 1055), fill=(68, 152, 235))
+        d.text((327, 1025), "МОЛОКО", font=font(18), fill="white", anchor="mm")
+        # Пакет муки с надписью МУКА 200г
+        d.rounded_rectangle((560, 930, 715, 1175), 18, fill=(248, 236, 208), outline=K, width=5)
+        d.rectangle((572, 1005, 703, 1075), fill=(225, 75, 65))
+        d.text((637, 1040), "МУКА 200г", font=font(20), fill="white", anchor="mm")
+        # Банка сахара с надписью САХАР
+        d.rounded_rectangle((415, 975, 530, 1105), 14, fill=(255, 255, 255), outline=K, width=4)
+        d.text((472, 1040), "САХАР", font=font(18), fill=K, anchor="mm")
+        # Яйца на столе
+        d.ellipse((415, 1118, 468, 1175), fill=(245, 215, 175), outline=K, width=4)
+        d.ellipse((475, 1118, 528, 1175), fill=(245, 215, 175), outline=K, width=4)
     elif action == "pancake_cook":
         d.ellipse((630, 725, 830, 765), fill=(45, 145, 255))
         d.rounded_rectangle((615, 705, 845, 745), 14, fill=(42, 46, 56), outline=K, width=5)
@@ -311,6 +327,12 @@ def draw_particles_and_objects(d, im, place, action, view, t, dur, seed):
         draw_soft_shadow(im, (270, 1145, 560, 1205), alpha=95)
         d.ellipse((280, 1125, 550, 1195), fill=(252, 252, 255), outline=(200, 208, 222), width=5)
         for ly in range(7): d.ellipse((315, 1137 - ly * 12, 515, 1173 - ly * 12), fill=(236, 168, 58), outline=(185, 115, 30), width=3)
+    elif action == "blender_mix":
+        by = 660 if view == "top_down" else 920
+        draw_soft_shadow(im, (360, by + 235, 600, by + 275), alpha=90)
+        d.rounded_rectangle((380, by + 130, 580, by + 260), 22, fill=(58, 65, 78), outline=K, width=6)
+        d.polygon([(395, by - 120), (565, by - 120), (540, by + 130), (420, by + 130)], fill=(225, 245, 255, 215), outline=K, width=6)
+        d.polygon([(405, by - 40), (555, by - 40), (535, by + 124), (425, by + 124)], fill=(254, 225, 85))
     elif action == "burger_build":
         cx = 520
         draw_soft_shadow(im, (cx - 185, 1135, cx + 185, 1195), alpha=100)
@@ -322,10 +344,6 @@ def draw_particles_and_objects(d, im, place, action, view, t, dur, seed):
         by = 650 if view == "top_down" else 980
         d.rounded_rectangle((280, by, 760, by + 180), 24, fill=(232, 182, 120), outline=K, width=5)
         for sx in (360, 450, 540): d.ellipse((sx - 34, by + 55, sx + 34, by + 125), fill=(235, 65, 58), outline=(255, 210, 200), width=5)
-    elif action == "take_products":
-        draw_soft_shadow(im, (260, 1145, 690, 1205), alpha=90)
-        d.rounded_rectangle((285, 930, 385, 1175), 22, fill=(225, 245, 255), outline=K, width=5)
-        d.rounded_rectangle((535, 965, 665, 1175), 18, fill=(242, 226, 192), outline=K, width=5)
     elif action == "wild_beast":
         bx = int(580 - prog * 70); by = int(850 + math.sin(t * 4) * 6)
         draw_soft_shadow(im, (bx - 110, 1155, bx + 150, 1200), alpha=95)
@@ -390,7 +408,7 @@ def encode(data, scenes, wav, out, on_step=None, ctrl=None):
         if on_step: on_step(i + 1, tot_s, "Арт", f"Сцена {i + 1}/{tot_s}: {s.get('label', '')}")
         place, view = s.get("place", "city"), s.get("view", "side")
         mood = s.get("mood") if s.get("mood") in ("calm", "scared", "happy", "smart") else "smart"
-        pose, h_type, cam, action = s.get("pose", "stand"), s.get("hero_type", "guy"), s.get("cam", "fly_over"), s.get("action", "")
+        pose, h_type, cam, action = s.get("pose", "stand"), s.get("hero_type", "guy"), s.get("cam", "zoom_in"), s.get("action", "")
         bg_big = background(place, view, i); groups = chunks(words); dur_s = n / FPS
         for k in range(n):
             while ctrl and ctrl.get("paused") and not ctrl.get("abort"): time.sleep(0.05)
@@ -400,15 +418,15 @@ def encode(data, scenes, wav, out, on_step=None, ctrl=None):
             draw_particles_and_objects(d_big, im_big, place, action, view, t, dur_s, seed=i)
             if h_type and h_type != "none" and view != "top_down":
                 talk = any(a <= t <= b for _, a, b in words)
-                hx = int(75 + prog * 440) if pose in ("run", "walk_front") else int(95 - 380 * ((1 - min(t / .30, 1)) ** 3))
-                hy = int(690 + (5 * math.sin(t * 10) if pose in ("run", "walk_front") else 0))
+                hx = int(75 + prog * 440) if pose == "run" else 55
+                hy = int(690 + 5 * math.sin(t * 10)) if pose == "run" else 690
                 draw_soft_shadow(im_big, (hx + 75, 1180, hx + 305, 1222), alpha=95)
-                h = hero(h_type, mood, (1 + (k // 3) % 2 * 2) if talk else 0, k % 80 < 4, pose="run" if pose in ("run", "walk_front") else pose, step=k)
+                h = hero(h_type, mood, (1 + (k // 3) % 2 * 2) if talk else 0, k % 80 < 4, pose=pose, step=k, ptr_phase=k if talk else 0)
                 im_big.paste(h, (hx, hy), h)
             if cam == "follow_hero" or pose == "run": zoom, px, py = 1.25, ease, 0.52
-            elif cam == "fly_over": zoom, px, py = 1.26 - 0.14 * ease, 0.1 + 0.8 * ease, 0.35 + 0.25 * ease
-            elif view == "closeup": zoom, px, py = 1.22 + 0.10 * ease, 0.5, 0.55
-            else: zoom, px, py = 1.12 + 0.16 * ease, 0.5, 0.5
+            elif cam == "fly_over": zoom, px, py = 1.24 - 0.12 * ease, 0.2 + 0.6 * ease, 0.40 + 0.18 * ease
+            elif view == "closeup": zoom, px, py = 1.20 + 0.08 * ease, 0.55, 0.52
+            else: zoom, px, py = 1.10 + 0.12 * ease, 0.5, 0.5
             cw, ch = int(W / zoom), int(H / zoom)
             im = im_big.crop((int((960 - cw) * px), int((1700 - ch) * py), int((960 - cw) * px) + cw, int((1700 - ch) * py) + ch)).resize((W, H), Image.LANCZOS)
             d = ImageDraw.Draw(im)
@@ -468,7 +486,7 @@ def start_telegram_bot():
             try:
                 bot = telebot.TeleBot(TG_TOKEN, threaded=True, num_threads=4); bot.remove_webhook()
                 @bot.message_handler(commands=["start"])
-                def scmd(m): bot.reply_to(m, "Привет! Напиши любую тему: расскажу простым языком с указкой, приготовлю блюдо или покажу, как выжить!")
+                def scmd(m): bot.reply_to(m, "Привет! Напиши любую тему: объясню у доски с указкой, приготовлю блюдо с точными шагами или покажу, как выжить!")
                 @bot.message_handler(content_types=["text", "video", "photo", "document"])
                 def hany(m):
                     cid = m.chat.id
