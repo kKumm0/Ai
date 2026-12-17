@@ -40,28 +40,34 @@ def is_meaningful_request(text):
     return True
 
 def _ask_free_ai(sys_p, user_p):
-    headers = {"User-Agent": "Mozilla/5.0", "Content-Type": "application/json"}
-    ep = "https://" + "text.pollinations.ai" + "/openai"
-    try:
-        r = requests.post(ep, headers=headers,
-                          json={"model": "openai", "temperature": 0.65, "messages": [{"role": "system", "content": sys_p}, {"role": "user", "content": user_p}]}, timeout=25)
-        if r.status_code == 200 and "{" in r.text:
-            raw = r.json()["choices"][0]["message"]["content"]
-            return json.loads(raw[raw.find("{"):raw.rfind("}") + 1])
-    except Exception: pass
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)", "Content-Type": "application/json"}
+    for _ in range(2):
+        try:
+            r = requests.post("https://pollinations.ai", headers=headers,
+                              json={"model": "openai", "temperature": 0.65, "messages": [{"role": "system", "content": sys_p}, {"role": "user", "content": user_p}]}, timeout=25)
+            if r.status_code == 200 and "{" in r.text:
+                raw = r.json()["choices"][0]["message"]["content"]
+                return json.loads(raw[raw.find("{"):raw.rfind("}") + 1])
+        except Exception:
+            time.sleep(1.0)
     try:
         q = urllib.parse.quote(f"{sys_p}\n\nЗАПРОС: {user_p}")
-        ep2 = "https://" + "text.pollinations.ai/" + q + "?model=openai"
-        r = requests.get(ep2, headers={"User-Agent": "Mozilla/5.0"}, timeout=25)
+        r = requests.get(f"https://pollinations.ai{q}?model=openai", headers={"User-Agent": "Mozilla/5.0"}, timeout=25)
         if r.status_code == 200 and "{" in r.text:
             return json.loads(r.text[r.text.find("{"):r.text.rfind("}") + 1])
-    except Exception: pass
+    except Exception:
+        pass
     return None
+
+def _extract_clean_topic(raw_text):
+    t = re.sub(r"^(?:сделай|создай|напиши|сгенерируй)\s+(?:2[дd]\s+)?(?:анимаци[юя]|видео|ролик|мульт(?:ик)?)\s*(?:про|о|об|на\s+тему)?\s*", "", raw_text.strip(), flags=re.I)
+    t = re.sub(r"^(?:расскажи\s+про|расскажи|объясни|покажи)\s+", "", t, flags=re.I)
+    subj = re.sub(r"^(?:как\s+(?:можно\s+)?(?:приготовить|готовить|сделать|выжить\s+при|выжить\s+в|выжить\s+без|выжить|спастись\s+при|спастись)|что\s+делать[,\s]+если|как\s+устроен[ао]?|как\s+работает|почему|зачем|что\s+такое)\s+", "", t, flags=re.I).strip()
+    return t.strip(" .!?"), (subj.strip(" .!?") or t.strip(" .!?"))
 
 def build_scenario(topic_text, prev_data=None, is_edit=False, status_cb=None):
     t = topic_text.lower()
-    clean = re.sub(r"(?:сделай\s+2[дd]\s+анимаци[юя]|сделай\s+анимаци[юя]|сделай\s+видео|тема\s*:|сюжет\s*:)", " ", topic_text, flags=re.I).strip() or "Тема"
-    subj = re.sub(r"^(?:как\s+устроен[ао]?|что\s+такое|расскажи\s+про|расскажи|объясни|почему|зачем|как\s+работает|приготовь|приготовить|готовить|рецепт)\s+", "", clean, flags=re.I).strip() or clean
+    clean_phrase, subj = _extract_clean_topic(topic_text)
 
     if is_edit and prev_data:
         extra = re.sub(r"^(?:измени|исправь|поменяй|переделай|добавь|убери)[:\s,-]*", "", topic_text, flags=re.I).strip()
@@ -69,72 +75,80 @@ def build_scenario(topic_text, prev_data=None, is_edit=False, status_cb=None):
         return prev_data
 
     has_person = any(w in t for w in ("человек", "повар", "герой", "парень", "девушка", "мужчина", "женщина", "люди"))
-    food_kw = ("приготовь", "приготовить", "готовить", "рецепт", "сварить", "пожарить", "испечь", "нарезать", "блендер", "еда", "напиток", "лимонад", "сок", "морс", "чай", "кофе", "смузи", "коктейль", "суп", "салат", "омлет", "каш", "торт", "паст", "блин", "бургер", "пицц")
-    surv_kw = ("выжить", "спастись", "что делать", "напал", "атак", "пожар", "опасн", "чс", "бпла", "медвед", "волк", "зме", "тонет", "лёд", "лед", "землетряс")
+    food_kw = ("приготовь", "приготовить", "готовить", "рецепт", "сварить", "пожарить", "испечь", "нарезать", "блендер", "еда", "напиток", "сок", "чай", "кофе", "смузи", "коктейль", "суп", "салат", "каш", "торт", "десерт", "блюдо")
+    surv_kw = ("выжить", "спастись", "что делать", "напал", "атак", "пожар", "опасн", "чс", "угроз", "тонет", "заблуд")
 
     if any(w in t for w in food_kw): mode = "COOK"
     elif any(w in t for w in surv_kw): mode = "SURVIVAL"
     else: mode = "EXPLAIN"
 
-    if status_cb: status_cb(f"📋 Составляю план сцен для темы «{subj[:30]}»...")
+    if status_cb: status_cb(f"📋 Анализирую «{subj[:30]}» и составляю план из 5–6 сцен...")
 
     sys_p = (
-        f"Ты талантливый режиссёр и рассказчик 2D-анимаций. Режим: {mode}.\n"
-        "АБСОЛЮТНЫЕ ПРАВИЛА:\n"
-        "1. НИКОГДА не начинай со слов 'Сегодня я объясню', 'Сегодня я расскажу', 'Давай разберёмся что такое...'! Сразу погружай в суть.\n"
-        "2. НИКОГДА не говори слова 'пропорции', 'цепочка', 'узлы', 'компоненты' — говори живым, простым языком, понятным даже ребёнку.\n"
-        "3. РЕЖИМ EXPLAIN (Объясни): ОБЯЗАТЕЛЬНО чередуй сцены так:\n"
-        "   - Сцена 1: рассказчик у доски ('place': 'classroom', 'pose': 'point_board', 'action': 'board_diagram', 'mood': 'smart') объясняет схему.\n"
-        "   - Сцена 2: перенос В РЕАЛЬНЫЙ МИР ('place': 'nature_world' | 'city' | 'workshop', 'pose': 'walk_front', 'action': 'real_world_phenomenon', 'cam': 'fly_over') — показываем, как это выглядит вживую, а рассказчик проходит на переднем плане.\n"
-        "   - Сцена 3: возврат к доске ('place': 'classroom', 'pose': 'point_board', 'action': 'board_diagram', 'mood': 'smart') — закрепляем суть на схеме.\n"
-        "4. РЕЖИМ COOK (Готовка): только реальные продукты с точными граммами/мл и пошаговая готовка именно этого блюда или напитка. 'hero_type': 'none' (если не просили человека). 'action': 'take_products' | 'chop_board' | 'blender_mix' | 'drink_pitcher' | 'pan_cook'.\n"
-        "5. РЕЖИМ SURVIVAL (Выживание): начни первую сцену со слов 'Представь, что...', затем реальные шаги спасения и запреты.\n"
+        f"Ты универсальный AI-режиссёр обучающих 2D-анимаций. Режим: {mode}.\n"
+        "ПРАВИЛА:\n"
+        "1. Пользователь может придумать ЛЮБУЮ тему. Сам определи её суть, среду, объекты, точные цифры и реальные советы. Сделай 5–6 сцен.\n"
+        "2. НИКОГДА не вставляй слова 'сделай', 'анимацию', 'как готовить' внутрь фраз диктора. Говори живым, понятным даже ребёнку языком.\n"
+        "3. Для каждой сцены придумай короткий верхний стикер 'badge' (до 20 символов).\n"
+        "4. 'place': 'kitchen' | 'table_top' | 'festive_dark' | 'classroom' | 'space_world' | 'nature_world' | 'savanna' | 'forest' | 'city' | 'room_to_corridor' | 'shelter' | 'workshop'.\n"
+        "5. 'view': 'side' | 'top_down' | 'closeup'. 'cam': 'fly_over' | 'follow_hero' | 'zoom_in' | 'zoom_out' | 'pan_right'.\n"
+        "6. 'hero_type': 'none' (для еды без запроса человека) | 'guy' | 'girl' | 'rescuer'. 'pose': 'point_board' | 'walk_front' | 'stand' | 'run' | 'duck'.\n"
+        "7. 'action': 'drink_ingredients' | 'bake_ingredients' | 'chop_board' | 'blender_mix' | 'drink_pitcher' | 'pan_cook' | 'burger_build' | 'board_diagram' | 'black_hole' | 'volcano_real' | 'real_world_phenomenon' | 'threat_sky' | 'wild_beast' | 'wall_cover' | 'phone_112'.\n"
         "Верни СТРОГО JSON без markdown:\n"
-        "{\"scenes\":[{\"label\":\"Сцена 1\",\"place\":\"classroom\",\"view\":\"side\",\"cam\":\"zoom_in\",\"hero_type\":\"guy\",\"pose\":\"point_board\",\"action\":\"board_diagram\",\"mood\":\"smart\",\"text\":\"...\"}]}"
+        "{\"scenes\":[{\"badge\":\"СТИКЕР\",\"place\":\"classroom\",\"view\":\"side\",\"cam\":\"zoom_in\",\"hero_type\":\"guy\",\"pose\":\"point_board\",\"action\":\"board_diagram\",\"mood\":\"smart\",\"text\":\"...\"}]}"
     )
 
-    data = _ask_free_ai(sys_p, f"Создай 3-4 живые сцены без штампов и вступлений для запроса: {topic_text}")
-    if data and isinstance(data.get("scenes"), list) and len(data["scenes"]) >= 3:
+    data = _ask_free_ai(sys_p, f"Создай 5-6 уникальных сцен с реальными фактами и действиями по запросу: {topic_text}")
+    if data and isinstance(data.get("scenes"), list) and len(data["scenes"]) >= 4:
         if mode == "COOK" and not has_person:
             for sc in data["scenes"]: sc["hero_type"] = "none"
         return data
 
-    # Универсальный резервный синтезатор (без привязки к отдельным примерам!)
+    # Нейтральный универсальный каркас без зашитых примеров на случай полного отключения сети
     if mode == "COOK":
         ht = "guy" if has_person else "none"
-        is_drink = any(w in t for w in ("лимонад", "напиток", "сок", "морс", "чай", "кофе", "смузи", "коктейль", "мохито"))
-        final_act = "drink_pitcher" if is_drink else ("blender_mix" if "блендер" in t else "pan_cook")
+        is_liquid = any(w in t for w in ("напиток", "сок", "чай", "кофе", "смузи", "коктейль", "вода", "морс", "лимонад"))
+        act_ing = "drink_ingredients" if is_liquid else "bake_ingredients"
+        act_fin = "drink_pitcher" if is_liquid else "pan_cook"
         return {"scenes": [
-            {"label": "Продукты", "place": "kitchen", "view": "side", "cam": "zoom_in", "hero_type": ht, "pose": "stand", "action": "take_products", "mood": "happy",
-             "text": f"Берём триста граммов свежих ингредиентов для «{subj}», проверяем свежесть и выкладываем на кухонный стол."},
-            {"label": "Подготовка", "place": "table_top", "view": "top_down", "cam": "pan_right", "hero_type": "none", "pose": "stand", "action": "chop_board", "mood": "calm",
-             "text": "На разделочной доске аккуратно нарезаем и подготавливаем каждую часть, добавляя ровно столько специй и жидкости, сколько нужно для баланса вкуса."},
-            {"label": "Приготовление", "place": "kitchen", "view": "closeup", "cam": "zoom_in", "hero_type": ht, "pose": "stand", "action": final_act, "mood": "happy",
-             "text": f"Соединяем все подготовленные ингредиенты и доводим «{subj}» до идеальной готовности!"}
+            {"badge": "РЕЦЕПТ ⏱", "place": "kitchen", "view": "side", "cam": "zoom_in", "hero_type": ht, "pose": "stand", "action": act_fin, "mood": "happy",
+             "text": f"Сейчас покажу, как шаг за шагом приготовить {subj} из доступных свежих продуктов."},
+            {"badge": "ИНГРЕДИЕНТЫ 1/4", "place": "kitchen", "view": "side", "cam": "zoom_in", "hero_type": ht, "pose": "stand", "action": act_ing, "mood": "happy",
+             "text": f"Подготавливаем основу и свежие добавки в точных граммах, чтобы вкус «{subj}» получился сбалансированным."},
+            {"badge": "ПОДГОТОВКА 2/4", "place": "table_top", "view": "top_down", "cam": "pan_right", "hero_type": "none", "pose": "stand", "action": "chop_board", "mood": "calm",
+             "text": "На разделочной доске аккуратно нарезаем и очищаем ингредиенты ровными частями."},
+            {"badge": "СМЕШИВАНИЕ 3/4", "place": "kitchen", "view": "closeup", "cam": "zoom_in", "hero_type": ht, "pose": "stand", "action": act_fin, "mood": "happy",
+             "text": "Соединяем подготовленные компоненты в правильной последовательности до нужной консистенции."},
+            {"badge": "ГОТОВО! 🤤", "place": "festive_dark", "view": "closeup", "cam": "zoom_out", "hero_type": "none", "pose": "stand", "action": act_fin, "mood": "happy",
+             "text": f"Подаём готовый «{subj}» к столу — получается свежо, ароматно и вкусно!"}
         ]}
 
     if mode == "SURVIVAL":
-        pl = "savanna" if any(w in t for w in ("африк", "пустын", "саванн")) else ("forest" if any(w in t for w in ("лес", "медвед", "волк", "природ")) else "city")
-        act = "wild_beast" if any(w in t for w in ("медвед", "волк", "звер")) else "wall_cover"
-        sit = re.sub(r"^(?:что\s+делать[,\s]+если|как\s+(?:мне\s+|нам\s+)?(?:выжить|спастись)(?:\s+если|\s+при)?)\s*", "", clean, flags=re.I).strip() or clean
+        sit = re.sub(r"^(?:как\s+выжить\s+(?:при|в|без)?|что\s+делать[,\s]+если)\s*", "", clean_phrase, flags=re.I).strip() or clean_phrase
         return {"scenes": [
-            {"label": "Ситуация", "place": pl, "view": "side", "cam": "fly_over", "hero_type": "guy", "pose": "stand", "action": act, "mood": "scared",
-             "text": f"Представь, что {sit}! Главное сейчас — не паниковать и сделать правильный первый шаг."},
-            {"label": "Запреты", "place": pl, "view": "top_down", "cam": "pan_right", "hero_type": "none", "pose": "stand", "action": act, "mood": "calm",
-             "text": "Никогда не поворачивайся спиной и не бросайся бежать — резкие движения только провоцируют угрозу."},
-            {"label": "Спасение", "place": "room_to_corridor" if pl == "city" else pl, "view": "side", "cam": "follow_hero", "hero_type": "girl", "pose": "run", "action": "wall_cover", "mood": "calm",
-             "text": "Медленно отступай в безопасное укрытие и сразу позвони спасателям по номеру сто двенадцать!"}
+            {"badge": "СИТУАЦИЯ ⚠️", "place": "city", "view": "side", "cam": "fly_over", "hero_type": "guy", "pose": "stand", "action": "wall_cover", "mood": "scared",
+             "text": f"Представь, что ты столкнулся с опасной ситуацией: {sit}! Главное сейчас — не паниковать."},
+            {"badge": "СОВЕТ 1 · ОЦЕНКА", "place": "city", "view": "side", "cam": "zoom_in", "hero_type": "guy", "pose": "duck", "action": "wall_cover", "mood": "scared",
+             "text": "Сразу остановись, оцени, откуда исходит угроза, и займи безопасную позицию за надёжной преградой."},
+            {"badge": "СОВЕТ 2 · ЗАПРЕТЫ", "place": "city", "view": "top_down", "cam": "pan_right", "hero_type": "none", "pose": "stand", "action": "wall_cover", "mood": "calm",
+             "text": "Никогда не беги сломя голову в толпе, не подходи к источнику риска и не совершай резких необдуманных действий."},
+            {"badge": "СОВЕТ 3 · УКРЫТИЕ", "place": "room_to_corridor", "view": "side", "cam": "follow_hero", "hero_type": "girl", "pose": "run", "action": "wall_cover", "mood": "calm",
+             "text": "Перейди в защищённое место, прикрой голову и жизненно важные органы, оставаясь начеку."},
+            {"badge": "СОВЕТ 4 · ВЫЗОВ 112", "place": "shelter", "view": "closeup", "cam": "zoom_out", "hero_type": "rescuer", "pose": "stand", "action": "phone_112", "mood": "happy",
+             "text": "Как только окажешься в безопасности, набери сто двенадцать, сообщи точное место и дождись помощи!"}
         ]}
 
-    # Универсальный цикл EXPLAIN: 1. Доска -> 2. Реальный мир -> 3. Возврат к доске
-    world_pl = "nature_world" if any(w in t for w in ("вулкан", "природ", "гроз", "дожд", "облак", "земл", "океан", "лес", "звер", "неб", "солнц", "космос")) else "workshop"
     return {"scenes": [
-        {"label": "Схема на доске", "place": "classroom", "view": "side", "cam": "zoom_in", "hero_type": "guy", "pose": "point_board", "action": "board_diagram", "mood": "smart",
-         "text": f"Смотри на схему: внутри «{subj}» накапливается энергия или давление, которое и заставляет всю систему проснуться."},
-        {"label": "В реальности", "place": world_pl, "view": "side", "cam": "fly_over", "hero_type": "guy", "pose": "walk_front", "action": "real_world_phenomenon", "mood": "smart",
-         "text": f"А вот как это выглядит вживую: когда сила внутри достигает предела, она вырывается наружу и меняет всё вокруг."},
-        {"label": "Итог у доски", "place": "classroom", "view": "closeup", "cam": "zoom_out", "hero_type": "guy", "pose": "point_board", "action": "board_diagram", "mood": "smart",
-         "text": f"Теперь на схеме видно, как внутренний толчок и внешний эффект связаны между собой в едином действии «{subj}»!"}
+        {"badge": "СХЕМА НА ДОСКЕ", "place": "classroom", "view": "side", "cam": "zoom_in", "hero_type": "guy", "pose": "point_board", "action": "board_diagram", "mood": "smart",
+         "text": f"Сейчас простыми словами разберёмся, как устроено явление «{subj}» и с чего всё начинается."},
+        {"badge": "В РЕАЛЬНОМ МИРЕ", "place": "nature_world", "view": "side", "cam": "fly_over", "hero_type": "guy", "pose": "walk_front", "action": "real_world_phenomenon", "mood": "smart",
+         "text": f"Перенесёмся в реальную среду: здесь видно, как скрытая внутри энергия или сила начинает расти."},
+        {"badge": "ЧТО ПРОИСХОДИТ ВНУТРИ", "place": "nature_world", "view": "closeup", "cam": "zoom_in", "hero_type": "none", "pose": "stand", "action": "real_world_phenomenon", "mood": "smart",
+         "text": "Когда внутреннее напряжение достигает предела, процесс вырывается наружу и меняет всё вокруг."},
+        {"badge": "ВОЗВРАТ К ДОСКЕ", "place": "classroom", "view": "side", "cam": "pan_right", "hero_type": "guy", "pose": "point_board", "action": "board_diagram", "mood": "smart",
+         "text": "Вернёмся к нашей доске: теперь на схеме понятно, как внутренняя причина связана с внешним результатом."},
+        {"badge": "ГЛАВНЫЙ ВЫВОД 💡", "place": "classroom", "view": "closeup", "cam": "zoom_out", "hero_type": "girl", "pose": "point_board", "action": "board_diagram", "mood": "smart",
+         "text": f"Вот так логично и последовательно работает «{subj}» в реальной жизни!"}
     ]}
 
 def draw_soft_shadow(base_im, box, alpha=95):
