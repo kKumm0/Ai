@@ -52,7 +52,7 @@ def _ask_free_ai(sys_p, user_p):
             time.sleep(1.0)
     try:
         q = urllib.parse.quote(f"{sys_p}\n\nЗАПРОС: {user_p}")
-        r = requests.get(f"https://pollinations.ai{q}?model=openai", headers={"User-Agent": "Mozilla/5.0"}, timeout=25)
+        r = requests.get("https://pollinations.ai" + q + "?model=openai", headers={"User-Agent": "Mozilla/5.0"}, timeout=25)
         if r.status_code == 200 and "{" in r.text:
             return json.loads(r.text[r.text.find("{"):r.text.rfind("}") + 1])
     except Exception:
