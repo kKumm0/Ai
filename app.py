@@ -1,3 +1,4 @@
+import numpy as np
 import os, re, json, time, math, html, asyncio, tempfile, threading, urllib.request, telebot
 import streamlit as st
 from animator import background, hero, prop, speak, pcm, music, encode
