@@ -66,7 +66,8 @@ def build_universal_scenario(topic_text, prev_data=None, is_edit=False, status_c
 
     t = topic_text.lower()
     has_person = any(w in t for w in ("человек", "повар", "герой", "парень", "девушка", "мужчина", "женщина", "люди"))
-    is_food_or_thing = any(w in t for w in ("рецепт", "готовить", "приготовить", "сварить", "пожарить", "испечь", "нарезать", "блендер", "еда", "устроен", "работает", "механизм"))
+    is_explain = any(w in t for w in ("устроен", "устроена", "устроено", "объясни", "расскажи", "почему", "зачем", "откуда", "работает", "механизм", "принцип", "что такое"))
+    is_food_or_thing = is_explain or any(w in t for w in ("рецепт", "готовить", "приготовить", "сварить", "пожарить", "испечь", "нарезать", "блендер", "еда"))
 
     sys_prompt = (
         "Ты энциклопедический режиссёр обучающих 2D-анимаций. Тебе могут задать ЛЮБУЮ из 1000+ тем (выживание в Африке, встреча с медведем, оказание помощи, кулинария, техника, наука).\n"
@@ -91,8 +92,9 @@ def build_universal_scenario(topic_text, prev_data=None, is_edit=False, status_c
         return data
 
     # Честный универсальный разбор без зашитых примеров, если оба AI-канала временно недоступны
-    pl = "savanna" if any(w in t for w in ("африк", "пустын", "саванн", "жар", "солнц")) else ("forest" if any(w in t for w in ("лес", "медвед", "волк", "зме", "тайг", "природ", "гор")) else ("kitchen" if is_food_or_thing else "city"))
-    act = "wild_beast" if any(w in t for w in ("медвед", "волк", "звер", "зме", "хищн", "акул")) else ("take_products" if is_food_or_thing else "")
+    is_cook = any(w in t for w in ("рецепт", "готовить", "приготовить", "сварить", "пожарить", "испечь", "нарезать", "блендер", "еда"))
+    pl = "savanna" if any(w in t for w in ("африк", "пустын", "саванн", "жар", "солнц")) else ("forest" if any(w in t for w in ("лес", "медвед", "волк", "зме", "тайг", "природ", "гор")) else ("kitchen" if is_cook else ("workshop" if is_explain else "city")))
+    act = "wild_beast" if any(w in t for w in ("медвед", "волк", "звер", "зме", "хищн", "акул")) else ("take_products" if is_cook else ("device_blueprint" if is_explain else ""))
     ht = "none" if (is_food_or_thing and not has_person) else "guy"
     res = {"title": clean.upper()[:24], "scenes": [
         {"label": "ОЦЕНКА СИТУАЦИИ", "place": pl, "view": "side", "cam": "zoom_in", "hero_type": ht, "pose": "stand", "action": act, "mood": "scared",
@@ -506,7 +508,7 @@ st.success("✅ Бот @VideoAI_free онлайн 24/7!")
 
 def is_meaningful_request(text):
     clean = re.sub(r"[^а-яёa-z0-9\s]", " ", text.lower()).strip()
-    stop_w = {"как", "сделать", "сделай", "анимацию", "анимация", "видео", "мульт", "мультик", "про", "о", "об", "тема", "сюжет", "что", "если", "напиши", "создай", "готовить", "приготовить", "выжить", "при", "атаке", "атака"}
+    stop_w = {"как", "сделать", "сделай", "анимацию", "анимация", "видео", "мульт", "мультик", "про", "о", "об", "тема", "сюжет", "что", "если", "напиши", "создай", "готовить", "приготовить", "выжить", "при", "атаке", "атака", "устроен", "устроена", "устроено", "объясни", "расскажи", "почему", "зачем", "откуда", "работает", "такое"}
     words = [w for w in clean.split() if len(w) >= 2 and w not in stop_w]
     if not words: return False
     vowels = set("аеёиоуыэюяaeiouy")
