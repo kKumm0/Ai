@@ -22,8 +22,32 @@ def _save_kb(key, data):
         json.dump(db, open(KB_FILE, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
     except Exception: pass
 
+def _ask_free_ai(sys_p, user_p):
+    import urllib.parse
+    # Канал 1: POST text.pollinations.ai/openai
+    try:
+        r = requests.post(
+            "https://pollinations.ai",
+            json={"model": "openai", "temperature": 0.5, "messages": [{"role": "system", "content": sys_p}, {"role": "user", "content": user_p}]},
+            timeout=28
+        )
+        if r.status_code == 200 and "{" in r.text:
+            raw = r.json()["choices"][0]["message"]["content"]
+            return json.loads(raw[raw.find("{"):raw.rfind("}") + 1])
+    except Exception:
+        pass
+    # Канал 2: GET text.pollinations.ai/<prompt> (работает даже когда POST-шлюз перегружен)
+    try:
+        full_q = urllib.parse.quote(f"{sys_p}\n\nЗАПРОС: {user_p}")
+        r = requests.get(f"https://pollinations.ai{full_q}?model=openai&json=true", timeout=28)
+        if r.status_code == 200 and "{" in r.text:
+            raw = r.text
+            return json.loads(raw[raw.find("{"):raw.rfind("}") + 1])
+    except Exception:
+        pass
+    return None
+
 def build_universal_scenario(topic_text, prev_data=None, is_edit=False, status_cb=None):
-    t = topic_text.lower()
     clean = re.sub(r"(?:сделай\s+2[дd]\s+анимаци[юя]|сделай\s+анимаци[юя]|сделай\s+видео|тема\s*:|сюжет\s*:)", " ", topic_text, flags=re.I).strip() or "Разбор темы"
     key = clean.lower()[:55]
 
@@ -38,105 +62,50 @@ def build_universal_scenario(topic_text, prev_data=None, is_edit=False, status_c
         return db[key]
 
     if status_cb:
-        status_cb("🧠 Анализирую объект: определяю еду/вещь/среду, локации и ракурс сверху...")
+        status_cb("🧠 Думаю над темой: подбираю реальные факты, локации и действия...")
 
-    has_person_word = any(w in t for w in ("человек", "повар", "герой", "парень", "девушка", "мужчина", "женщина", "мальчик", "девочка", "персонаж", "люди"))
-    food_words = ("рецепт", "готовить", "приготовить", "сварить", "пожарить", "испечь", "нарезать", "блендер", "кухн", "еда", "бургер", "гамбургер", "чизбургер", "пицц", "суши", "ролл", "шаурм", "хотдог", "торт", "пирог", "паст", "макарон", "борщ", "суп", "салат", "омлет", "яичниц", "блин", "оладь", "котлет", "стейк", "мяс", "рыб", "куриц", "картоф", "плов", "каш", "сэндвич", "бутерброд", "лимонад", "коктейль", "смузи", "кофе", "чай", "десерт", "морожен")
-    thing_words = ("как устроен", "как работает", "вещь", "предмет", "устройств", "механизм", "двигатель", "телефон", "компьютер", "часы", "машин", "самолёт", "самолет", "ракет", "велосипед", "инструмент", "лампа", "батарейк")
-    is_food = any(w in t for w in food_words)
-    is_thing = any(w in t for w in thing_words)
+    t = topic_text.lower()
+    has_person = any(w in t for w in ("человек", "повар", "герой", "парень", "девушка", "мужчина", "женщина", "люди"))
+    is_food_or_thing = any(w in t for w in ("рецепт", "готовить", "приготовить", "сварить", "пожарить", "испечь", "нарезать", "блендер", "еда", "устроен", "работает", "механизм"))
 
     sys_prompt = (
-        "Ты главный режиссёр и визуальный аналитик 2D-анимаций. Сначала определи, что такое объект пользователя: ЕДА, ВЕЩЬ/МЕХАНИЗМ или СИТУАЦИЯ С ЛЮДЬМИ.\n"
-        "ЖЕЛЕЗНЫЕ ПРАВИЛА:\n"
-        "1. ЛОКАЦИИ ДОЛЖНЫ МЕНЯТЬСЯ по ходу сюжета ('kitchen', 'table_top', 'city', 'room_to_corridor', 'shelter', 'forest', 'workshop').\n"
-        "2. РАКУРС ('view'): используй 'top_down' (вид строго сверху на стол, доску, сборку или схему), когда нужно показать, как вещь/блюдо выглядит сверху или как уложены слои! В остальных сценах ставь 'side' или 'closeup'.\n"
-        "3. ЧЕЛОВЕК ('hero_type'): для ЕДЫ и ВЕЩЕЙ ставь 'none' (без человека, если пользователь сам не написал про человека!). Для ситуаций с людьми чередуй 'guy', 'girl', 'rescuer' — не ставь одного и того же везде.\n"
-        "4. КОНКРЕТИКА: в еде называй реальные граммовки, ингредиенты и сборку слоёв (например для бургера: булочка бриошь, котлета из говядины 180г, чеддер, томаты, салат, соус). В опасных ситуациях — реальные запреты и действия.\n"
-        "5. 'action' выбирай строго под сцену: 'burger_build' | 'chop_board' | 'blender_mix' | 'pan_cook' | 'take_products' | 'device_blueprint' | 'threat_sky' | 'wall_cover' | 'phone_112' | ''.\n"
-        "Верни СТРОГО JSON без markdown:\n"
-        "{\"title\":\"ДО 3 СЛОВ\",\"scenes\":[{\"label\":\"ШАГ 1\",\"place\":\"table_top\",\"view\":\"top_down\",\"cam\":\"zoom_in\",\"hero_type\":\"none\",\"pose\":\"stand\",\"action\":\"chop_board\",\"mood\":\"calm\",\"text\":\"...\"}]}"
+        "Ты энциклопедический режиссёр обучающих 2D-анимаций. Тебе могут задать ЛЮБУЮ из 1000+ тем (выживание в Африке, встреча с медведем, оказание помощи, кулинария, техника, наука).\n"
+        "ПРАВИЛА РАЗУМА:\n"
+        "1. ДАВАЙ ТОЛЬКО РЕАЛЬНЫЕ ПРАКТИЧЕСКИЕ ФАКТЫ И ПРАВИЛА ДЛЯ ЭТОЙ КОНКРЕТНОЙ ТЕМЫ! Например: если перед тобой медведь — нельзя бежать спиной и смотреть в глаза, нужно медленно отступать, казаться больше; если Африка — защита от солнца, кипячение воды, проверка обуви от скорпионов, звонок спасателям.\n"
+        "2. ПОКАЗЫВАЙ ДЕЙСТВИЯ, А НЕ ЛЕКЦИЮ: в каждой сцене герой или объект совершает конкретное действие.\n"
+        "3. ПОДБИРАЙ ТОЧНУЮ ЛОКАЦИЮ ('place'): 'savanna' (Африка/пустыня/жара), 'forest' (лес/тайга/медведь/природа), 'kitchen' (кухня), 'table_top' (стол/схема), 'city' (город), 'room_to_corridor' (квартира/коридор), 'shelter' (укрытие/больница), 'workshop' (техника).\n"
+        "4. РАКУРС ('view'): 'top_down' (вид сверху на карту, стол, схему или следы), 'side' (сбоку), 'closeup' (крупный план).\n"
+        "5. ПЕРСОНАЖИ ('hero_type'): для еды и вещей ставь 'none' (если не просили человека). Для ситуаций с людьми чередуй 'guy', 'girl', 'rescuer'.\n"
+        "6. ПОЗА ('pose'): 'stand' | 'run' (перебежка с плавным слежением камеры) | 'duck' (пригнуться/затаиться/защититься).\n"
+        "7. ОБЪЕКТ В СЦЕНЕ ('action'): 'wild_beast' (дикий зверь/медведь/змея) | 'threat_sky' (угроза сверху) | 'wall_cover' (укрытие/тень/преграда) | 'phone_112' (вызов 112) | 'take_products' | 'chop_board' | 'blender_mix' | 'pan_cook' | 'burger_build' | 'device_blueprint' | ''.\n"
+        "8. КАМЕРА ('cam'): 'follow_hero' | 'zoom_in' | 'zoom_out' | 'pan_right'.\n"
+        "Верни СТРОГО валидный JSON без markdown:\n"
+        "{\"title\":\"ДО 3 СЛОВ\",\"scenes\":[{\"label\":\"ШАГ 1\",\"place\":\"forest\",\"view\":\"side\",\"cam\":\"zoom_in\",\"hero_type\":\"guy\",\"pose\":\"stand\",\"action\":\"wild_beast\",\"mood\":\"scared\",\"text\":\"...\"}]}"
     )
 
-    try:
-        r = requests.post(
-            "https://pollinations.ai",
-            json={"model": "openai", "temperature": 0.55, "messages": [{"role": "system", "content": sys_prompt}, {"role": "user", "content": f"Проанализируй и сделай 6-8 сцен со сменой локаций и видом сверху где нужно: {topic_text}"}]},
-            timeout=35
-        )
-        if r.status_code == 200:
-            raw = r.json()["choices"][0]["message"]["content"].strip()
-            data = json.loads(raw[raw.find("{"):raw.rfind("}") + 1])
-            if isinstance(data.get("scenes"), list) and len(data["scenes"]) >= 4:
-                if (is_food or is_thing) and not has_person_word:
-                    for sc in data["scenes"]: sc["hero_type"] = "none"
-                _save_kb(key, data)
-                return data
-    except Exception:
-        pass
+    data = _ask_free_ai(sys_prompt, f"Создай 5-7 сцен с реальными фактами и действиями по теме: {topic_text}")
+    if data and isinstance(data.get("scenes"), list) and len(data["scenes"]) >= 3:
+        if is_food_or_thing and not has_person:
+            for sc in data["scenes"]: sc["hero_type"] = "none"
+        _save_kb(key, data)
+        return data
 
-    # Умный автономный синтезатор со сменой локаций, видом сверху и разными персонажами
-    if "бургер" in t or "гамбургер" in t or "чизбургер" in t:
-        res = {"title": "СОЧНЫЙ БУРГЕР", "scenes": [
-            {"label": "ИНГРЕДИЕНТЫ · ВИД СВЕРХУ", "place": "table_top", "view": "top_down", "cam": "zoom_in", "hero_type": "none", "pose": "stand", "action": "take_products", "mood": "happy",
-             "text": "Смотрим сверху на стол: берём булочку бриошь, сто восемьдесят граммов говяжьего фарша, ломтик сыра чеддер, томат, лист салата и соус."},
-            {"label": "НАРЕЗКА ОВОЩЕЙ", "place": "table_top", "view": "top_down", "cam": "zoom_in", "hero_type": "none", "pose": "stand", "action": "chop_board", "mood": "calm",
-             "text": "На разделочной доске нарезаем спелый томат кружочками по пять миллиметров и свежий красный лук тонкими кольцами."},
-            {"label": "ЖАРКА КОТЛЕТЫ", "place": "kitchen", "view": "side", "cam": "pan_right", "hero_type": "none", "pose": "stand", "action": "pan_cook", "mood": "calm",
-             "text": "Обжариваем говяжью котлету на раскалённой сковороде по три минуты с каждой стороны, а в конце кладём сверху сыр, чтобы он расплавился."},
-            {"label": "СБОРКА БУРГЕРА", "place": "kitchen", "view": "closeup", "cam": "zoom_in", "hero_type": "none", "pose": "stand", "action": "burger_build", "mood": "happy",
-             "text": "Собираем слои: поджаренная нижняя булочка, фирменный соус, хрустящий салат, сочная котлета с расплавленным сыром, томат и верхняя булочка с кунжутом!"}
-        ]}
-    elif is_food:
-        h_t = "guy" if has_person_word else "none"
-        res = {"title": clean.upper()[:24], "scenes": [
-            {"label": "ПРОДУКТЫ · ВИД СВЕРХУ", "place": "table_top", "view": "top_down", "cam": "zoom_in", "hero_type": h_t, "pose": "stand", "action": "take_products", "mood": "happy",
-             "text": f"Смотрим сверху на рабочую поверхность: подготавливаем свежие ингредиенты с точными пропорциями для блюда «{clean}»."},
-            {"label": "НАРЕЗКА НА ДОСКЕ", "place": "table_top", "view": "top_down", "cam": "zoom_in", "hero_type": h_t, "pose": "stand", "action": "chop_board", "mood": "calm",
-             "text": "На разделочной доске нарезаем компоненты аккуратными равными кусочками, чтобы вкус раскрылся равномерно."},
-            {"label": "СМЕШИВАНИЕ", "place": "kitchen", "view": "side", "cam": "pan_right", "hero_type": h_t, "pose": "stand", "action": "blender_mix", "mood": "calm",
-             "text": "Переносим подготовленные части в кухонную чашу и соединяем со специями до нужной консистенции."},
-            {"label": "ГОТОВКА И ПОДАЧА", "place": "kitchen", "view": "closeup", "cam": "zoom_out", "hero_type": h_t, "pose": "stand", "action": "pan_cook", "mood": "happy",
-             "text": f"Доводим «{clean}» до готовности при нужной температуре и сразу подаём к столу!"}
-        ]}
-    elif is_thing:
-        res = {"title": clean.upper()[:24], "scenes": [
-            {"label": "ОБЩИЙ ВИД УСТРОЙСТВА", "place": "workshop", "view": "side", "cam": "zoom_in", "hero_type": "none", "pose": "stand", "action": "device_blueprint", "mood": "calm",
-             "text": f"Разбираем, как устроен и работает предмет «{clean}»: начнём с его внешнего корпуса и главных узлов."},
-            {"label": "СХЕМА · ВИД СВЕРХУ", "place": "table_top", "view": "top_down", "cam": "zoom_in", "hero_type": "none", "pose": "stand", "action": "device_blueprint", "mood": "calm",
-             "text": "Посмотрим сверху на внутреннюю компоновку: здесь видно, как детали соединяются и передают энергию друг другу."},
-            {"label": "ПРИНЦИП РАБОТЫ", "place": "workshop", "view": "closeup", "cam": "pan_right", "hero_type": "none", "pose": "stand", "action": "device_blueprint", "mood": "happy",
-             "text": f"Именно слаженное взаимодействие этих элементов заставляет «{clean}» работать точно и надёжно!"}
-        ]}
-    else:
-        res = {"title": clean.upper()[:24], "scenes": [
-            {"label": "ОЦЕНКА ОБСТАНОВКИ", "place": "city", "view": "side", "cam": "zoom_in", "hero_type": "guy", "pose": "stand", "action": "threat_sky", "mood": "scared",
-             "text": f"Разбираем реальную ситуацию «{clean}»: в первые секунды важно оценить обстановку и не поддаваться панике."},
-            {"label": "ЗАПРЕТЫ · ЧЕГО НЕ ДЕЛАТЬ", "place": "city", "view": "top_down", "cam": "pan_right", "hero_type": "girl", "pose": "duck", "action": "wall_cover", "mood": "scared",
-             "text": "Нельзя бежать в толпе по открытому пространству или подниматься на верхние этажи — это главная ошибка!"},
-            {"label": "ПЕРЕХОД В БЕЗОПАСНУЮ ЗОНУ", "place": "room_to_corridor", "view": "side", "cam": "zoom_in", "hero_type": "guy", "pose": "run", "action": "wall_cover", "mood": "calm",
-             "text": "Перебегаем из комнаты с окнами во внутренний коридор за две капитальные стены и пригибаемся."},
-            {"label": "ПОМОЩЬ СПАСАТЕЛЕЙ 112", "place": "shelter", "view": "closeup", "cam": "zoom_out", "hero_type": "rescuer", "pose": "stand", "action": "phone_112", "mood": "happy",
-             "text": "Набираем номер сто двенадцать, сообщаем точные ориентиры и ждём прибытия специалистов!"}
-        ]}
+    # Честный универсальный разбор без зашитых примеров, если оба AI-канала временно недоступны
+    pl = "savanna" if any(w in t for w in ("африк", "пустын", "саванн", "жар", "солнц")) else ("forest" if any(w in t for w in ("лес", "медвед", "волк", "зме", "тайг", "природ", "гор")) else ("kitchen" if is_food_or_thing else "city"))
+    act = "wild_beast" if any(w in t for w in ("медвед", "волк", "звер", "зме", "хищн", "акул")) else ("take_products" if is_food_or_thing else "")
+    ht = "none" if (is_food_or_thing and not has_person) else "guy"
+    res = {"title": clean.upper()[:24], "scenes": [
+        {"label": "ОЦЕНКА СИТУАЦИИ", "place": pl, "view": "side", "cam": "zoom_in", "hero_type": ht, "pose": "stand", "action": act, "mood": "scared",
+         "text": f"Разбираем реальные действия в ситуации «{clean[:55]}»: в первые секунды важно оценить окружение и не делать резких необдуманных движений."},
+        {"label": "ГЛАВНЫЕ ЗАПРЕТЫ", "place": pl, "view": "top_down", "cam": "pan_right", "hero_type": "none", "pose": "stand", "action": "", "mood": "calm",
+         "text": "Главное правило безопасности — исключить панику, не поворачиваться спиной к источнику угрозы и контролировать дистанцию."},
+        {"label": "ПРАВИЛЬНЫЙ АЛГОРИТМ", "place": pl, "view": "side", "cam": "follow_hero", "hero_type": "girl" if ht != "none" else "none", "pose": "run" if ht != "none" else "stand", "action": "wall_cover" if ht != "none" else act, "mood": "calm",
+         "text": "Последовательно переходим в безопасную зону, используя особенности рельефа и подручные средства защиты."},
+        {"label": "СВЯЗЬ И ПОМОЩЬ 112", "place": pl, "view": "closeup", "cam": "zoom_out", "hero_type": "rescuer" if ht != "none" else "none", "pose": "stand", "action": "phone_112" if ht != "none" else "", "mood": "happy",
+         "text": "При первой возможности выходим на связь со спасателями по номеру сто двенадцать и передаём точные координаты!"}
+    ]}
     _save_kb(key, res)
     return res
-
-import asyncio, json, math, os, random, re, subprocess, tempfile, wave, urllib.request, time
-from functools import lru_cache
-from pathlib import Path
-import numpy as np
-from PIL import Image, ImageDraw, ImageFont
-
-W, H, SR = 720, 1280, 44100
-FPS = 18
-VOICE = "ru-RU-DmitryNeural"
-FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
-
-@lru_cache(None)
-def font(s):
-    try: return ImageFont.truetype(FONT, s)
-    except Exception: return ImageFont.load_default()
 
 def draw_soft_shadow(base_im, box, alpha=85):
     sh = Image.new("RGBA", base_im.size, (0, 0, 0, 0))
@@ -204,6 +173,15 @@ def background(place, view, seed):
         d.rectangle((0, 0, BW, 1080), fill=(52, 58, 72))
         for by in range(220, 1080, 90): d.line((0, by, BW, by), fill=(38, 42, 54), width=5)
         d.rectangle((0, 1080, BW, BH), fill=(68, 74, 88))
+    elif place == "savanna":
+        # Африканская саванна: палящее солнце, охристые холмы, акации и сухая трава
+        d.rectangle((0, 0, BW, 1080), fill=(246, 178, 88))
+        d.ellipse((610, 160, 770, 320), fill=(255, 245, 175))
+        d.polygon([(0, 860), (240, 730), (540, 840), (864, 710), (864, 1080), (0, 1080)], fill=(218, 146, 68))
+        # Зонтичная африканская акация
+        d.rectangle((620, 660, 648, 920), fill=(92, 62, 38))
+        d.ellipse((490, 590, 780, 685), fill=(72, 118, 54))
+        d.rectangle((0, 1080, BW, BH), fill=(198, 128, 56))
     elif place == "forest":
         d.rectangle((0, 0, BW, 1080), fill=(48, 98, 128))
         for x in range(-30, BW + 60, 95):
@@ -371,6 +349,20 @@ def draw_world_action(d, im, action, view, t, dur):
                 ang = t * spd + a_i * (math.pi / 4)
                 px, py = int(gx + math.cos(ang) * (gr + 10)), int(gy + math.sin(ang) * (gr + 10))
                 d.ellipse((px - 8, py - 8, px + 8, py + 8), fill="white")
+    elif action == "wild_beast":
+        # Силуэт крупного бурого медведя с анимацией дыхания и движения
+        bx = int(520 - prog * 60)
+        by = int(760 + math.sin(t * 4) * 6)
+        draw_soft_shadow(im, (bx - 110, 1055, bx + 150, 1100), alpha=95)
+        d.rounded_rectangle((bx - 95, by + 65, bx + 135, by + 235), 55, fill=(92, 56, 36), outline=K, width=6)
+        for lx in (bx - 65, bx - 15, bx + 55, bx + 100):
+            d.rounded_rectangle((lx, by + 195, lx + 34, by + 310), 14, fill=(78, 46, 28), outline=K, width=5)
+        d.ellipse((bx - 155, by + 35, bx - 45, by + 145), fill=(98, 60, 38), outline=K, width=6)
+        d.ellipse((bx - 145, by + 20, bx - 115, by + 50), fill=(98, 60, 38), outline=K, width=5)
+        d.ellipse((bx - 85, by + 20, bx - 55, by + 50), fill=(98, 60, 38), outline=K, width=5)
+        d.ellipse((bx - 165, by + 85, bx - 125, by + 125), fill=(165, 118, 86))
+        d.ellipse((bx - 168, by + 88, bx - 152, by + 104), fill=K)
+        d.ellipse((bx - 125, by + 65, bx - 113, by + 77), fill=(255, 220, 80))
     elif action == "threat_sky":
         ux = int(720 - prog * 460); uy = int(340 + math.sin(t * 6) * 20)
         d.line((ux - 85, uy, ux + 85, uy), fill=(45, 52, 65), width=12)
