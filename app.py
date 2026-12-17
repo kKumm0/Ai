@@ -269,6 +269,46 @@ def hero(hero_type, mood, mouth, blink, pose="stand", step=0):
     else: d.line((160 * S, (240 + dy) * S, 200 * S, (240 + dy) * S), fill=K, width=6 * S)
     return im.resize((380, 520), Image.LANCZOS)
 
+
+def draw_micro_details(d, place, action, t, dur, seed=42):
+    rng = random.Random(seed)
+    prog = min(1.0, t / max(0.1, dur))
+    # 1. Микродетали среды: крошки на кухне, камни в городе, светлячки в лесу
+    if place in ("kitchen", "table_top"):
+        # Хлебные крошки, крупинки соли и капли масла на столе
+        for _ in range(38):
+            cx, cy = rng.randint(60, 800), rng.randint(920, 1220)
+            sz = rng.randint(2, 5)
+            col = rng.choice([(218, 155, 65), (245, 240, 225), (185, 115, 42)])
+            d.ellipse((cx, cy, cx + sz, cy + sz), fill=col)
+    elif place in ("city", "shelter", "room_to_corridor"):
+        # Мелкие камни, щебень и трещины на асфальте/бетоне
+        for _ in range(32):
+            rx, ry = rng.randint(40, 820), rng.randint(1085, 1260)
+            rw, rh = rng.randint(4, 11), rng.randint(3, 7)
+            d.ellipse((rx, ry, rx + rw, ry + rh), fill=rng.choice([(82, 88, 102), (55, 60, 72), (110, 116, 130)]))
+        d.line((180, 1140, 260, 1165, 310, 1155), fill=(30, 34, 44), width=2)
+    elif place == "forest":
+        # Светлячки в лесу с мягким мерцанием
+        for i in range(22):
+            fx = int((rng.randint(50, 810) + math.sin(t * 1.8 + i) * 35) % 840)
+            fy = int((rng.randint(260, 1040) + math.cos(t * 1.5 + i * 2) * 28) % 1060)
+            glow = 160 + int(95 * math.sin(t * 5.0 + i))
+            d.ellipse((fx - 6, fy - 6, fx + 6, fy + 6), fill=(220, 255, 110))
+            d.ellipse((fx - 2, fy - 2, fx + 2, fy + 2), fill=(255, 255, 220))
+
+    # 2. Физика осыпающихся частиц (сыр, специи, крошки): падают сверху и остаются там, куда упали
+    if action in ("burger_build", "chop_board", "pan_cook", "take_products"):
+        for i in range(45):
+            start_t = (i % 15) * 0.04
+            tx = rng.randint(270, 595)
+            ty_land = rng.randint(895, 965) if action == "burger_build" else rng.randint(965, 1055)
+            if prog > start_t:
+                fall_p = min(1.0, (prog - start_t) / 0.35)
+                cur_y = int(680 + fall_p * (ty_land - 680))
+                p_col = (254, 212, 58) if action == "burger_build" else (245, 235, 200)
+                d.rounded_rectangle((tx - 6, cur_y - 2, tx + 6, cur_y + 3), 2, fill=p_col)
+
 def draw_world_action(d, im, action, view, t, dur):
     prog = min(1.0, t / max(0.1, dur))
     K = (25, 22, 30)
@@ -430,6 +470,7 @@ def encode(data, scenes, wav, out, on_step=None, ctrl=None):
                 draw_soft_shadow(im_big, (hx + 75, 1062, hx + 305, 1104), alpha=80)
                 h = hero(h_type, mood, (1 + (k // 3) % 2 * 2) if talk else 0, k % 80 < 4, pose=pose, step=k)
                 im_big.paste(h, (hx, hy), h)
+            draw_micro_details(d_big, place, action, t, dur_s, seed=i)
             draw_world_action(d_big, im_big, action, view, t, dur_s)
 
             if view == "closeup": zoom, px = 1.16 + 0.08 * ease, 0.5
