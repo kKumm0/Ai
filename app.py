@@ -39,10 +39,33 @@ def is_meaningful_request(text):
         if re.search(r"(.)\1{2,}", w) or re.search(r"[бвгджзйклмнпрстфхцчшщ]{4,}", w) or re.search(r"[аеёиоуыэюя]{4,}", w): return False
     return True
 
-def _ask_free_ai(sys_p, user_p):
-    url = "https://" + "text.pollinations.ai/openai"
+def _fetch_wiki_facts(query):
     try:
-        r = requests.post(url, json={"model": "openai", "temperature": 0.65, "messages": [{"role": "system", "content": sys_p}, {"role": "user", "content": user_p}]}, timeout=25)
+        clean_q = re.sub(r"^(?:как\s+устроен[ао]?|что\s+такое|расскажи\s+про|объясни|почему|зачем)\s+", "", query.strip(), flags=re.I).strip()
+        s_url = "https://wikipedia.org" + urllib.parse.quote(clean_q) + "&format=json&utf8=1"
+        r = requests.get(s_url, headers={"User-Agent": "VideoAIStudio/1.0"}, timeout=6)
+        hits = r.json().get("query", {}).get("search", [])
+        if not hits: return ""
+        title = hits[0]["title"]
+        e_url = "https://wikipedia.org" + urllib.parse.quote(title) + "&format=json&utf8=1"
+        r2 = requests.get(e_url, headers={"User-Agent": "VideoAIStudio/1.0"}, timeout=6)
+        pages = r2.json().get("query", {}).get("pages", {})
+        for pg in pages.values():
+            txt = pg.get("extract", "").strip()
+            if txt:
+                sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", txt) if len(s.strip()) > 15]
+                return " ".join(sents[:4])
+    except Exception:
+        pass
+    return ""
+
+def _ask_free_ai(sys_p, user_p):
+    try:
+        r = requests.post(
+            "https://pollinations.ai",
+            json={"model": "openai", "temperature": 0.45, "messages": [{"role": "system", "content": sys_p}, {"role": "user", "content": user_p}]},
+            timeout=28
+        )
         if r.status_code == 200 and "{" in r.text:
             raw = r.json()["choices"][0]["message"]["content"]
             return json.loads(raw[raw.find("{"):raw.rfind("}") + 1])
@@ -50,7 +73,7 @@ def _ask_free_ai(sys_p, user_p):
         pass
     try:
         q = urllib.parse.quote(f"{sys_p}\n\nЗАПРОС: {user_p}")
-        r = requests.get("https://" + f"text.pollinations.ai/{q}?model=openai&json=true", timeout=25)
+        r = requests.get(f"https://pollinations.ai{q}?model=openai&json=true", timeout=28)
         if r.status_code == 200 and "{" in r.text:
             return json.loads(r.text[r.text.find("{"):r.text.rfind("}") + 1])
     except Exception:
@@ -60,65 +83,88 @@ def _ask_free_ai(sys_p, user_p):
 def build_scenario(topic_text, prev_data=None, is_edit=False, status_cb=None):
     t = topic_text.lower()
     clean = re.sub(r"(?:сделай\s+2[дd]\s+анимаци[юя]|сделай\s+анимаци[юя]|сделай\s+видео|тема\s*:|сюжет\s*:)", " ", topic_text, flags=re.I).strip() or "Тема"
+    subj = re.sub(r"^(?:как\s+устроен[ао]?|что\s+такое|расскажи\s+про|объясни|почему|зачем|как\s+работает)\s+", "", clean, flags=re.I).strip() or clean
+
     if is_edit and prev_data:
         extra = re.sub(r"^(?:измени|исправь|поменяй|переделай|добавь|убери)[:\s,-]*", "", topic_text, flags=re.I).strip()
         if extra: prev_data["scenes"][-1]["text"] += f" Важно: {extra}."
         return prev_data
 
     if status_cb:
-        status_cb("🧠 Шаг 1/2: Определяю среду, объекты и проверяю реальные факты...")
-        time.sleep(1.5)
-        status_cb("🧠 Шаг 2/2: Выстраиваю пролёты камеры, эмоции и действия...")
+        status_cb(f"🧠 Изучаю тему «{subj[:30]}»: ищу научные факты и устройство...")
+    wiki_facts = _fetch_wiki_facts(subj)
+    if status_cb:
+        status_cb("🧠 Выстраиваю научное объяснение, ракурсы камеры и движение героя...")
 
     has_person = any(w in t for w in ("человек", "повар", "герой", "парень", "девушка", "мужчина", "женщина", "люди"))
     is_cook = any(w in t for w in ("рецепт", "готовить", "приготовить", "сварить", "пожарить", "испечь", "нарезать", "блендер", "еда", "бургер", "пицц", "суп", "салат", "лимонад", "блин"))
-    is_explain = any(w in t for w in ("устроен", "устроена", "устроено", "объясни", "расскажи", "почему", "зачем", "откуда", "работает", "механизм", "принцип", "что такое"))
     is_survival = any(w in t for w in ("выжить", "спастись", "что делать", "напал", "атак", "пожар", "опасн", "чс", "бпла", "медвед", "волк", "зме", "тонет", "лёд", "лед", "землетряс"))
 
     sys_p = (
-        "Ты режиссёр обучающих 2D-анимаций. Пиши ЖИВЫМ, РАЗНООБРАЗНЫМ, ПОНЯТНЫМ ЧЕЛОВЕЧЕСКИМ ЯЗЫКОМ без повторов слов!\n"
+        "Ты научный популяризатор и режиссёр обучающих 2D-анимаций. Объясняй НАУЧНО, ТОЧНО И ПОНЯТНО, без выдумок и без фраз-паразитов вроде 'взгляд сверху' или 'то, что называют'.\n"
         "ПРАВИЛА:\n"
-        "1. ЕСЛИ ТЕМА ПРО ВЫЖИВАНИЕ ИЛИ ОПАСНОСТЬ ('что делать если...', 'как выжить...'): начни первую сцену строго со слов 'Представь, что...' (погрузи в ситуацию), дальше дай реальные правила спасения и запреты.\n"
-        "2. ЕСЛИ ПРОСЯТ РАССКАЗАТЬ ИЛИ ОБЪЯСНИТЬ ('расскажи', 'объясни', 'устроен'): говори просто и увлекательно, ставь 'mood': 'smart' (герой в очках с умным видом), а на фоне показывай именно то, о чём рассказ.\n"
-        "3. ЛОКАЦИИ ('place'): 'savanna' | 'forest' | 'kitchen' | 'table_top' | 'city' | 'room_to_corridor' | 'shelter' | 'workshop'.\n"
-        "4. РАКУРС ('view'): 'top_down' (вид сверху) | 'side' (сбоку) | 'closeup' (крупно).\n"
-        "5. КАМЕРА ('cam'): 'fly_over' (пролёт камеры над сценой) | 'follow_hero' (следование за бегущим героем) | 'zoom_in' | 'pan_right'.\n"
-        "6. ГЕРОЙ ('hero_type'): для еды и механизмов ставь 'none' (если не просили человека). Для людей чередуй 'guy', 'girl', 'rescuer'.\n"
-        "7. ПОЗА ('pose'): 'stand' | 'run' | 'duck'. ЭМОЦИЯ ('mood'): 'smart' | 'scared' | 'calm' | 'happy'.\n"
-        "8. ДЕЙСТВИЕ ('action'): 'wild_beast' | 'threat_sky' | 'wall_cover' | 'phone_112' | 'take_products' | 'chop_board' | 'blender_mix' | 'pan_cook' | 'burger_build' | 'device_blueprint' | ''.\n"
+        "1. ИСПОЛЬЗУЙ РЕАЛЬНЫЕ НАУЧНЫЕ ФАКТЫ (опирайся на справку из энциклопедии, если она дана). Объясняй, из каких частей состоит объект и как он работает физически.\n"
+        "2. ЕСЛИ ТЕМА ПРО ВЫЖИВАНИЕ ('что делать если...', 'как выжить...'): начни первую сцену со слов 'Представь, что...'.\n"
+        "3. ЕСЛИ ОБЪЯСНЯЕШЬ НАУКУ/УСТРОЙСТВО: ставь 'mood': 'smart' (умный рассказчик в очках), он проходит на переднем плане перед объектом и объясняет его устройство.\n"
+        "4. ЛОКАЦИИ ('place'): 'volcano' (вулкан/горы/недра) | 'savanna' | 'forest' | 'kitchen' | 'table_top' | 'city' | 'room_to_corridor' | 'shelter' | 'workshop'.\n"
+        "5. РАКУРС ('view'): 'side' (сбоку/в разрезе) | 'top_down' (камера сверху, но в тексте диктора НЕ говори 'взгляд сверху'!) | 'closeup' (крупно).\n"
+        "6. КАМЕРА ('cam'): 'fly_over' | 'follow_hero' | 'zoom_in' | 'pan_right'.\n"
+        "7. ГЕРОЙ ('hero_type'): 'guy' | 'girl' | 'rescuer' | 'none' (для еды без человека). ПОЗА ('pose'): 'walk_front' (идёт перед предметом) | 'stand' | 'run' | 'duck'.\n"
+        "8. ОБЪЕКТ ('action'): 'volcano_cutaway' (вулкан в разрезе с магмой, жерлом и лавой) | 'wild_beast' | 'threat_sky' | 'wall_cover' | 'phone_112' | 'take_products' | 'chop_board' | 'blender_mix' | 'pan_cook' | 'burger_build' | 'device_blueprint' | ''.\n"
         "Верни СТРОГО JSON без markdown:\n"
-        "{\"title\":\"ДО 3 СЛОВ\",\"scenes\":[{\"label\":\"ШАГ 1\",\"place\":\"forest\",\"view\":\"side\",\"cam\":\"fly_over\",\"hero_type\":\"guy\",\"pose\":\"stand\",\"action\":\"wild_beast\",\"mood\":\"scared\",\"text\":\"...\"}]}"
+        "{\"title\":\"\",\"scenes\":[{\"label\":\"ШАГ 1\",\"place\":\"volcano\",\"view\":\"side\",\"cam\":\"zoom_in\",\"hero_type\":\"guy\",\"pose\":\"walk_front\",\"action\":\"volcano_cutaway\",\"mood\":\"smart\",\"text\":\"...\"}]}"
     )
 
-    data = _ask_free_ai(sys_p, f"Создай 5-6 сцен без повтора слов по теме: {topic_text}")
+    user_q = f"Тема: {topic_text}\nНаучная справка: {wiki_facts}" if wiki_facts else f"Тема: {topic_text}"
+    data = _ask_free_ai(sys_p, user_q)
     if data and isinstance(data.get("scenes"), list) and len(data["scenes"]) >= 3:
-        if (is_cook or is_explain) and not has_person and not is_explain:
+        if is_cook and not has_person:
             for sc in data["scenes"]: sc["hero_type"] = "none"
         return data
 
-    pl = "savanna" if any(w in t for w in ("африк", "пустын", "саванн", "жар")) else ("forest" if any(w in t for w in ("лес", "медвед", "волк", "зме", "тайг", "природ")) else ("kitchen" if is_cook else ("workshop" if is_explain else "city")))
-    act = "wild_beast" if any(w in t for w in ("медвед", "волк", "звер", "зме", "хищн")) else ("burger_build" if "бургер" in t else ("chop_board" if is_cook else ("device_blueprint" if is_explain else "")))
+    # Резерв с реальными фактами из Википедии (без выдумок и без штампов)
+    is_volc = "вулкан" in t
+    pl = "volcano" if is_volc else ("savanna" if any(w in t for w in ("африк", "пустын", "саванн")) else ("forest" if any(w in t for w in ("лес", "медвед", "волк", "природ")) else ("kitchen" if is_cook else "workshop")))
+    act = "volcano_cutaway" if is_volc else ("wild_beast" if any(w in t for w in ("медвед", "волк", "звер")) else ("burger_build" if "бургер" in t else ("chop_board" if is_cook else "device_blueprint")))
     ht = "none" if (is_cook and not has_person) else "guy"
+
+    if wiki_facts:
+        sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", wiki_facts) if len(s.strip()) > 12]
+        scenes = []
+        views = ["side", "top_down", "closeup", "side"]
+        cams = ["fly_over", "zoom_in", "pan_right", "zoom_out"]
+        for idx_s, s_txt in enumerate(sents[:4]):
+            scenes.append({
+                "label": f"ФАКТ {idx_s + 1}",
+                "place": pl,
+                "view": views[idx_s % 4],
+                "cam": cams[idx_s % 4],
+                "hero_type": ht,
+                "pose": "walk_front",
+                "action": act,
+                "mood": "smart",
+                "text": s_txt
+            })
+        return {"title": "", "scenes": scenes}
 
     if is_survival:
         sit = re.sub(r"^(?:что\s+делать[,\s]+если|как\s+(?:мне\s+|нам\s+)?(?:выжить|спастись)(?:\s+если|\s+при)?)\s*", "", clean, flags=re.I).strip() or clean
-        return {"title": clean.upper()[:24], "scenes": [
+        return {"title": "", "scenes": [
             {"label": "СИТУАЦИЯ", "place": pl, "view": "side", "cam": "fly_over", "hero_type": ht, "pose": "stand", "action": act, "mood": "scared",
-             "text": f"Представь, что {sit}! Адреналин зашкаливает, но сейчас твою жизнь спасёт холодный расчёт."},
-            {"label": "ГЛАВНЫЙ ЗАПРЕТ", "place": pl, "view": "top_down", "cam": "pan_right", "hero_type": "none", "pose": "stand", "action": "", "mood": "calm",
-             "text": "Никогда не поворачивайся спиной и не бросайся бежать в панике — резкое движение запускает инстинкт преследования."},
-            {"label": "БЕЗОПАСНЫЙ МАНЁВР", "place": "room_to_corridor" if pl == "city" else pl, "view": "side", "cam": "follow_hero", "hero_type": "girl" if ht != "none" else "none", "pose": "run" if ht != "none" else "stand", "action": "wall_cover" if ht != "none" else act, "mood": "calm",
-             "text": "Плавно отступай за надёжное укрытие, следя за обстановкой и не создавая лишнего шума."},
-            {"label": "СВЯЗЬ 112", "place": "shelter" if pl == "city" else pl, "view": "closeup", "cam": "zoom_in", "hero_type": "rescuer" if ht != "none" else "none", "pose": "stand", "action": "phone_112" if ht != "none" else "", "mood": "happy",
-             "text": "Оказавшись вне зоны риска, сразу набери сто двенадцать и передай диспетчеру точные ориентиры!"}
+             "text": f"Представь, что {sit}! Главное сейчас — сохранить холодную голову и не совершать резких движений."},
+            {"label": "ЗАПРЕТЫ", "place": pl, "view": "top_down", "cam": "pan_right", "hero_type": ht, "pose": "walk_front", "action": act, "mood": "smart",
+             "text": "Нельзя поворачиваться спиной к угрозе и бежать в панике — это провоцирует преследование."},
+            {"label": "ДЕЙСТВИЕ", "place": pl, "view": "side", "cam": "follow_hero", "hero_type": "girl" if ht != "none" else "none", "pose": "run" if ht != "none" else "stand", "action": "wall_cover" if ht != "none" else act, "mood": "calm",
+             "text": "Плавно отступай в безопасную зону, используя укрытия и рельеф местности, а затем набери сто двенадцать!"}
         ]}
-    return {"title": clean.upper()[:24], "scenes": [
-        {"label": "СУТЬ ВОПРОСА", "place": pl, "view": "side", "cam": "fly_over", "hero_type": ht, "pose": "stand", "action": act, "mood": "smart",
-         "text": f"Давай простыми словами разберёмся, как на самом деле устроено то, что называют «{clean[:45]}»."},
-        {"label": "ВЗГЛЯД СВЕРХУ", "place": "table_top" if is_cook else pl, "view": "top_down", "cam": "zoom_in", "hero_type": "none", "pose": "stand", "action": act, "mood": "smart",
-         "text": "Если посмотреть сверху на каждый элемент, сразу видно, в каком порядке всё соединяется и работает."},
-        {"label": "ГЛАВНЫЙ СЕКРЕТ", "place": pl, "view": "closeup", "cam": "pan_right", "hero_type": "girl" if ht != "none" else "none", "pose": "stand", "action": act, "mood": "smart",
-         "text": f"Именно слаженная работа этих деталей делает «{clean[:38]}» таким эффективным и понятным!"}
+
+    return {"title": "", "scenes": [
+        {"label": "УСТРОЙСТВО", "place": pl, "view": "side", "cam": "fly_over", "hero_type": ht, "pose": "walk_front", "action": act, "mood": "smart",
+         "text": f"{subj.capitalize()} состоит из взаимосвязанных элементов, каждый из которых выполняет строгую физическую функцию."},
+        {"label": "ПРИНЦИП РАБОТЫ", "place": pl, "view": "top_down", "cam": "zoom_in", "hero_type": ht, "pose": "walk_front", "action": act, "mood": "smart",
+         "text": f"Когда система запускается, энергия и вещество проходят через основные узлы, создавая наблюдаемый результат."},
+        {"label": "ЗНАЧЕНИЕ", "place": pl, "view": "closeup", "cam": "pan_right", "hero_type": "girl" if ht != "none" else "none", "pose": "walk_front", "action": act, "mood": "smart",
+         "text": f"Именно точное взаимодействие внутренних частей определяет, как ведёт себя {subj.lower()} в реальных условиях."}
     ]}
 
 def draw_soft_shadow(base_im, box, alpha=85):
@@ -157,6 +203,12 @@ def background(place, view, seed):
         for i, col in enumerate([(232, 78, 72), (246, 192, 52), (72, 162, 236), (82, 192, 102)]):
             d.rounded_rectangle((480 + i * 95, 255, 545 + i * 95, 340), 14, fill=col, outline=(45, 45, 55), width=3)
         d.rectangle((0, 1180, BW, BH), fill=(202, 134, 66))
+    elif place == "volcano":
+        d.rectangle((0, 0, BW, 1180), fill=(48, 36, 46))
+        # Вулканические облака пепла и отблески лавы на небе
+        d.ellipse((140, 120, 520, 290), fill=(72, 62, 74))
+        d.ellipse((420, 150, 820, 320), fill=(62, 52, 64))
+        d.rectangle((0, 1180, BW, BH), fill=(52, 44, 48))
     elif place == "savanna":
         d.rectangle((0, 0, BW, 1180), fill=(246, 178, 88))
         d.ellipse((680, 180, 850, 350), fill=(255, 245, 175))
@@ -275,7 +327,29 @@ def draw_particles_and_objects(d, im, place, action, view, t, dur, seed):
             d.ellipse((rx, ry, rx + rng.randint(6, 14), ry + rng.randint(4, 9)), fill=(82, 88, 102))
 
     # 2. Объекты и осыпающиеся частицы в кадре
-    if action == "wild_beast":
+    if action == "volcano_cutaway":
+        if view == "top_down":
+            # Камера строго сверху: жерло и кипящий кратер вулкана
+            d.ellipse((160, 480, 800, 1120), fill=(78, 64, 62), outline=K, width=8)
+            d.ellipse((250, 570, 710, 1030), fill=(115, 48, 32), outline=K, width=6)
+            pulse = int(18 * math.sin(t * 5))
+            d.ellipse((320 - pulse, 640 - pulse, 640 + pulse, 960 + pulse), fill=(255, 115, 25))
+            d.ellipse((380, 700, 580, 900), fill=(255, 215, 65))
+        else:
+            # Вулкан в разрезе сбоку: конус горы, магматический очаг в недрах, центральное жерло и потоки лавы
+            d.polygon([(120, 1180), (410, 460), (550, 460), (840, 1180)], fill=(86, 72, 70), outline=K, width=7)
+            # Подземный магматический очаг и жерло в разрезе
+            d.ellipse((310, 1020, 650, 1260), fill=(235, 65, 25), outline=(255, 185, 55), width=5)
+            d.polygon([(445, 1060), (455, 460), (505, 460), (515, 1060)], fill=(255, 130, 30))
+            # Потоки лавы по склонам и вылетающие раскалённые камни
+            d.polygon([(410, 460), (320, 760), (355, 780), (435, 490)], fill=(255, 95, 25))
+            d.polygon([(550, 460), (645, 790), (610, 810), (525, 490)], fill=(255, 95, 25))
+            for bi in range(8):
+                bt = (t * 1.4 + bi * 0.25) % 1.0
+                bx = int(480 + (bi - 3.5) * 55 * bt)
+                by = int(450 - math.sin(bt * math.pi) * 210)
+                d.ellipse((bx - 10, by - 10, bx + 10, by + 10), fill=(255, 195, 50))
+    elif action == "wild_beast":
         bx = int(580 - prog * 70); by = int(850 + math.sin(t * 4) * 6)
         draw_soft_shadow(im, (bx - 110, 1155, bx + 150, 1200), alpha=95)
         d.rounded_rectangle((bx - 95, by + 65, bx + 135, by + 235), 55, fill=(92, 56, 36), outline=K, width=6)
@@ -377,14 +451,22 @@ def encode(data, scenes, wav, out, on_step=None, ctrl=None):
             t = k / FPS; prog = min(1.0, t / max(0.1, dur_s))
             ease = 0.5 - 0.5 * math.cos(prog * math.pi)
             im_big = bg_big.copy(); d_big = ImageDraw.Draw(im_big)
+            # Сначала рисуем предметы и фон (вулкан, механизмы, столы)
+            draw_particles_and_objects(d_big, im_big, place, action, view, t, dur_s, seed=i)
+            # Затем НА ПЕРЕДНЕМ ПЛАНЕ (поверх предметов!) проходит рассказчик
             if h_type and h_type != "none" and view != "top_down":
                 talk = any(a <= t <= b for _, a, b in words)
-                hx = int(70 + prog * 460) if pose == "run" else int(95 - 380 * ((1 - min(t / .30, 1)) ** 3))
-                hy = int(670 + (5 * math.sin(t * 10) if pose == "run" else 0))
-                draw_soft_shadow(im_big, (hx + 75, 1160, hx + 305, 1202), alpha=80)
-                h = hero(h_type, mood, (1 + (k // 3) % 2 * 2) if talk else 0, k % 80 < 4, pose=pose, step=k)
+                if pose == "run":
+                    hx = int(70 + prog * 480)
+                elif pose == "walk_front":
+                    hx = int(80 + prog * 360)
+                else:
+                    hx = int(95 - 380 * ((1 - min(t / .30, 1)) ** 3))
+                hy = int(690 + (5 * math.sin(t * 10) if pose in ("run", "walk_front") else 0))
+                draw_soft_shadow(im_big, (hx + 75, 1180, hx + 305, 1222), alpha=90)
+                h_pose = "run" if pose in ("run", "walk_front") else pose
+                h = hero(h_type, mood, (1 + (k // 3) % 2 * 2) if talk else 0, k % 80 < 4, pose=h_pose, step=k)
                 im_big.paste(h, (hx, hy), h)
-            draw_particles_and_objects(d_big, im_big, place, action, view, t, dur_s, seed=i)
 
             # Явно заметные пролёты камеры (960x1700 -> 720x1280)
             if cam == "follow_hero" or pose == "run":
@@ -400,7 +482,6 @@ def encode(data, scenes, wav, out, on_step=None, ctrl=None):
             im = im_big.crop((x0, y0, x0 + cw, y0 + ch)).resize((W, H), Image.LANCZOS)
             d = ImageDraw.Draw(im)
 
-            center(d, 115, data["title"].upper(), 48, (255, 214, 60))
             label = s.get("label", "").upper()
             if label:
                 half = d.textlength(label, font(32)) / 2 + 28
