@@ -176,6 +176,20 @@ def background(place, view, seed):
         d.rounded_rectangle((610, 845, 850, 1085), 12, fill=(42, 48, 58), outline=K, width=5)
         d.rectangle((0, 1180, BW, BH), fill=(198, 132, 66))
         d.rectangle((0, 1180, BW, 1204), fill=(235, 168, 95))
+    elif place == "space_world":
+        d.rectangle((0, 0, BW, BH), fill=(10, 12, 28))
+        d.ellipse((140, 260, 820, 940), fill=(26, 22, 58))
+        for _ in range(85):
+            sx, sy = r.randint(20, BW - 20), r.randint(40, BH - 40)
+            sz = r.randint(2, 5)
+            d.ellipse((sx, sy, sx + sz, sy + sz), fill=(245, 248, 255))
+    elif place == "festive_dark":
+        d.rectangle((0, 0, BW, 1180), fill=(18, 16, 38))
+        for _ in range(35):
+            bx, by, br = r.randint(40, BW - 40), r.randint(80, 1100), r.randint(14, 38)
+            d.ellipse((bx - br, by - br, bx + br, by + br), fill=(48, 42, 82))
+        d.rectangle((0, 1180, BW, BH), fill=(244, 238, 224))
+        for tx in range(0, BW, 110): d.line((tx, 1180, tx, BH), fill=(225, 216, 198), width=4)
     elif place == "classroom":
         d.rectangle((0, 0, BW, 1180), fill=(236, 240, 230))
         d.rectangle((0, 1180, BW, BH), fill=(182, 142, 92))
@@ -276,7 +290,7 @@ def draw_particles_and_objects(d, im, place, action, view, t, dur, seed):
         d.line((670, 510, 830, 510), fill=(135, 225, 255), width=6)
         d.text((485, 535), "ДАВЛЕНИЕ", font=font(18), fill=(255, 225, 95), anchor="mm")
         d.text((760, 485), "ВЫХОД", font=font(18), fill=(135, 225, 255), anchor="mm")
-    elif action == "real_world_phenomenon":
+    elif action in ("real_world_phenomenon", "volcano_real"):
         # Живой объёмный объект в реальном мире (гора/вулкан/явление с тенью, разрезом недр, потоками и выбросом)
         draw_soft_shadow(im, (140, 1145, 860, 1215), alpha=110)
         d.polygon([(160, 1180), (435, 450), (500, 450), (500, 1180)], fill=(102, 84, 80))
@@ -341,7 +355,40 @@ def draw_particles_and_objects(d, im, place, action, view, t, dur, seed):
         if prog > 0.2: d.rounded_rectangle((cx - 185, 1055, cx + 185, 1088), 16, fill=(65, 185, 78), outline=K, width=4)
         if prog > 0.4: d.rounded_rectangle((cx - 175, 995, cx + 175, 1058), 24, fill=(118, 62, 42), outline=K, width=5)
         if prog > 0.65: d.pieslice((cx - 170, 875, cx + 170, 1060), 180, 360, fill=(238, 172, 72), outline=K, width=5)
-    elif action == "take_products":
+    elif action == "black_hole":
+        # Чёрная дыра в космосе: яркий аккреционный диск, горизонт событий и затягиваемые частицы света
+        cx, cy = 500, 680
+        d.ellipse((cx - 310, cy - 110, cx + 310, cy + 110), fill=(255, 145, 35), outline=(255, 225, 95), width=8)
+        d.ellipse((cx - 230, cy - 80, cx + 230, cy + 80), fill=(255, 205, 65))
+        d.ellipse((cx - 125, cy - 125, cx + 125, cy + 125), fill=(5, 6, 12), outline=(255, 185, 55), width=6)
+        for pi in range(14):
+            ang = t * 2.5 + pi * (math.pi / 7)
+            rad = 155 + (pi % 4) * 35
+            px, py = int(cx + math.cos(ang) * rad), int(cy + math.sin(ang) * (rad * 0.45))
+            d.ellipse((px - 6, py - 6, px + 6, py + 6), fill=(255, 240, 150))
+    elif action == "threat_sky":
+        # Летящий БПЛА (квадрокоптер с вращающимися винтами и мигающим красным маячком) в небе
+        ux = int(740 - prog * 480)
+        uy = int(340 + math.sin(t * 6) * 20)
+        d.line((ux - 95, uy, ux + 95, uy), fill=(45, 52, 65), width=12)
+        d.rounded_rectangle((ux - 44, uy - 16, ux + 44, uy + 22), 12, fill=(65, 75, 92), outline=K, width=5)
+        for rx in (ux - 88, ux + 88):
+            rw = int(34 + 20 * math.sin(t * 45))
+            d.line((rx - rw, uy - 14, rx + rw, uy - 14), fill=(220, 235, 250), width=6)
+        d.ellipse((ux - 10, uy + 4, ux + 10, uy + 24), fill=(255, 40, 40) if int(t * 6) % 2 == 0 else (90, 20, 20))
+    elif action == "drink_ingredients":
+        # Ингредиенты строго для напитка/лимонада (бутылка воды, лимоны, сахар, мята — никакой муки и молока!)
+        draw_soft_shadow(im, (250, 1145, 740, 1205), alpha=95)
+        d.rounded_rectangle((270, 885, 385, 1175), 22, fill=(210, 242, 255), outline=K, width=5)
+        d.rectangle((302, 845, 353, 885), fill=(48, 148, 238), outline=K, width=4)
+        d.rectangle((278, 985, 377, 1045), fill=(48, 148, 238))
+        d.text((327, 1015), "ВОДА 1Л", font=font(18), fill="white", anchor="mm")
+        for lx, ly in [(445, 1125), (520, 1125), (482, 1070)]:
+            d.ellipse((lx - 36, ly - 28, lx + 36, ly + 28), fill=(254, 218, 42), outline=K, width=4)
+        d.rounded_rectangle((585, 975, 715, 1175), 16, fill=(255, 255, 255), outline=K, width=5)
+        d.text((650, 1075), "САХАР 100г", font=font(17), fill=K, anchor="mm")
+        d.ellipse((610, 935, 690, 970), fill=(52, 185, 78), outline=K, width=3)
+    elif action in ("bake_ingredients", "take_products"):
         # Продукты на столе с ЧЁТКИМИ ПОДПИСЯМИ на упаковках (МОЛОКО, МУКА 200г, САХАР) + яйца!
         draw_soft_shadow(im, (250, 1145, 740, 1205), alpha=95)
         # Бутылка молока с надписью МОЛОКО
@@ -406,13 +453,14 @@ def chunks(words):
 async def speak(text, path, mood="calm"):
     import edge_tts
     words = []
-    rate = "+3%" if mood == "scared" else ("+0%" if mood == "happy" else "-2%")
+    rate = "+6%" if mood == "scared" else ("+3%" if mood == "happy" else "-1%")
+    pitch = "+3Hz" if mood == "scared" else ("+2Hz" if mood == "happy" else "+0Hz")
     clean_t = re.sub(r"\bБПЛА\b", "беспилотник", re.sub(r"\b112\b", "сто двенадцать", text), flags=re.I)
     for attempt in range(4):
         try:
             words = []
             with open(path, "wb") as f:
-                async for c in edge_tts.Communicate(clean_t, VOICE, rate=rate, boundary="WordBoundary").stream():
+                async for c in edge_tts.Communicate(clean_t, VOICE, rate=rate, pitch=pitch, boundary="WordBoundary").stream():
                     if c["type"] == "audio": f.write(c["data"])
                     elif c["type"] == "WordBoundary":
                         words.append((c["text"], c["offset"] / 1e7, (c["offset"] + c["duration"]) / 1e7))
@@ -469,6 +517,13 @@ def render_scene_frame(s, i, k, n, words, bg_big, groups, done, total):
     cw, ch = int(W / zoom), int(H / zoom)
     im = im_big.crop((int((960 - cw) * px), int((1700 - ch) * py), int((960 - cw) * px) + cw, int((1700 - ch) * py) + ch)).resize((W, H), Image.LANCZOS)
     d = ImageDraw.Draw(im)
+    badge = s.get("badge", "").strip().upper()
+    if badge:
+        bw = d.textlength(badge, font(30)) + 54
+        bx1, bx2 = int(W / 2 - bw / 2), int(W / 2 + bw / 2)
+        d.rounded_rectangle((bx1 + 5, 78, bx2 + 5, 138), 18, fill=(20, 22, 30))
+        d.rounded_rectangle((bx1, 72, bx2, 132), 18, fill=(255, 214, 60), outline=(25, 22, 30), width=5)
+        d.text((W / 2, 102), badge, font=font(30), fill=(25, 22, 30), anchor="mm")
     d.rounded_rectangle((34, 1005, W - 34, 1125), 22, fill=(14, 18, 30), outline=(65, 75, 98), width=3)
     g = next((g for g in groups if g and t <= g[-1][2] + .15), groups[-1])
     if g:
