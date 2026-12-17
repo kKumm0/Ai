@@ -69,17 +69,18 @@ def build_universal_scenario(topic_text, prev_data=None, is_edit=False, status_c
     is_explain = any(w in t for w in ("устроен", "устроена", "устроено", "объясни", "расскажи", "почему", "зачем", "откуда", "работает", "механизм", "принцип", "что такое"))
     is_food_or_thing = is_explain or any(w in t for w in ("рецепт", "готовить", "приготовить", "сварить", "пожарить", "испечь", "нарезать", "блендер", "еда"))
 
+    is_survival = any(w in t for w in ("выжить", "спастись", "что делать", "напал", "атак", "пожар", "опасн", "чс", "бпла", "медвед", "волк", "зме", "тонет", "лёд", "лед", "землетряс"))
     sys_prompt = (
-        "Ты энциклопедический режиссёр обучающих 2D-анимаций. Тебе могут задать ЛЮБУЮ из 1000+ тем (выживание в Африке, встреча с медведем, оказание помощи, кулинария, техника, наука).\n"
-        "ПРАВИЛА РАЗУМА:\n"
-        "1. ДАВАЙ ТОЛЬКО РЕАЛЬНЫЕ ПРАКТИЧЕСКИЕ ФАКТЫ И ПРАВИЛА ДЛЯ ЭТОЙ КОНКРЕТНОЙ ТЕМЫ! Например: если перед тобой медведь — нельзя бежать спиной и смотреть в глаза, нужно медленно отступать, казаться больше; если Африка — защита от солнца, кипячение воды, проверка обуви от скорпионов, звонок спасателям.\n"
-        "2. ПОКАЗЫВАЙ ДЕЙСТВИЯ, А НЕ ЛЕКЦИЮ: в каждой сцене герой или объект совершает конкретное действие.\n"
-        "3. ПОДБИРАЙ ТОЧНУЮ ЛОКАЦИЮ ('place'): 'savanna' (Африка/пустыня/жара), 'forest' (лес/тайга/медведь/природа), 'kitchen' (кухня), 'table_top' (стол/схема), 'city' (город), 'room_to_corridor' (квартира/коридор), 'shelter' (укрытие/больница), 'workshop' (техника).\n"
-        "4. РАКУРС ('view'): 'top_down' (вид сверху на карту, стол, схему или следы), 'side' (сбоку), 'closeup' (крупный план).\n"
-        "5. ПЕРСОНАЖИ ('hero_type'): для еды и вещей ставь 'none' (если не просили человека). Для ситуаций с людьми чередуй 'guy', 'girl', 'rescuer'.\n"
-        "6. ПОЗА ('pose'): 'stand' | 'run' (перебежка с плавным слежением камеры) | 'duck' (пригнуться/затаиться/защититься).\n"
-        "7. ОБЪЕКТ В СЦЕНЕ ('action'): 'wild_beast' (дикий зверь/медведь/змея) | 'threat_sky' (угроза сверху) | 'wall_cover' (укрытие/тень/преграда) | 'phone_112' (вызов 112) | 'take_products' | 'chop_board' | 'blender_mix' | 'pan_cook' | 'burger_build' | 'device_blueprint' | ''.\n"
-        "8. КАМЕРА ('cam'): 'follow_hero' | 'zoom_in' | 'zoom_out' | 'pan_right'.\n"
+        "Ты талантливый рассказчик и режиссёр обучающих 2D-анимаций. Говори ПРОСТЫМ, ЖИВЫМ, ПОНЯТНЫМ ЧЕЛОВЕЧЕСКИМ ЯЗЫКОМ!\n"
+        "ЗАПРЕЩЕНО использовать канцелярит и фразы вроде 'Смотрим на практике', 'Разбираем на наглядном действии', 'В рамках данного процесса'.\n"
+        "ЖЕЛЕЗНЫЕ ПРАВИЛА:\n"
+        "1. ЕСЛИ ТЕМА ПРО ВЫЖИВАНИЕ ИЛИ ОПАСНОСТЬ ('что делать если...', 'как выжить...'): ОБЯЗАТЕЛЬНО начни первую сцену со слов 'Представь, что...' (погрузи зрителя прямо в ситуацию), а дальше дай реальные, проверенные правила спасения и запреты.\n"
+        "2. ЕСЛИ ПРОСЯТ РАССКАЗАТЬ ИЛИ ОБЪЯСНИТЬ ('расскажи про...', 'объясни...', 'как устроен...'): говори простым понятным языком, как умный друг, ставь 'mood': 'smart' (умный вид в очках), а на фоне ('place' и 'action') показывай именно то, про что идёт рассказ.\n"
+        "3. ЛОКАЦИИ ('place'): 'savanna' (Африка/пустыня), 'forest' (лес/природа/звери), 'kitchen' (кухня), 'table_top' (стол/схема), 'city' (город), 'room_to_corridor' (квартира/коридор), 'shelter' (укрытие), 'workshop' (техника/наука).\n"
+        "4. РАКУРС ('view'): 'top_down' (вид сверху) | 'side' (сбоку) | 'closeup' (крупно).\n"
+        "5. ПЕРСОНАЖИ ('hero_type'): для еды и механизмов 'none' (если не просили человека). Для людей чередуй 'guy', 'girl', 'rescuer'.\n"
+        "6. ПОЗА ('pose'): 'stand' | 'run' | 'duck'. ЭМОЦИЯ ('mood'): 'smart' (умный рассказчик) | 'scared' | 'calm' | 'happy'.\n"
+        "7. ОБЪЕКТ В СЦЕНЕ ('action'): 'wild_beast' | 'threat_sky' | 'wall_cover' | 'phone_112' | 'take_products' | 'chop_board' | 'blender_mix' | 'pan_cook' | 'burger_build' | 'device_blueprint' | ''.\n"
         "Верни СТРОГО валидный JSON без markdown:\n"
         "{\"title\":\"ДО 3 СЛОВ\",\"scenes\":[{\"label\":\"ШАГ 1\",\"place\":\"forest\",\"view\":\"side\",\"cam\":\"zoom_in\",\"hero_type\":\"guy\",\"pose\":\"stand\",\"action\":\"wild_beast\",\"mood\":\"scared\",\"text\":\"...\"}]}"
     )
@@ -91,21 +92,33 @@ def build_universal_scenario(topic_text, prev_data=None, is_edit=False, status_c
         _save_kb(key, data)
         return data
 
-    # Честный универсальный разбор без зашитых примеров, если оба AI-канала временно недоступны
-    is_cook = any(w in t for w in ("рецепт", "готовить", "приготовить", "сварить", "пожарить", "испечь", "нарезать", "блендер", "еда"))
+    # Автономный живой рассказчик (если сеть временно недоступна)
     pl = "savanna" if any(w in t for w in ("африк", "пустын", "саванн", "жар", "солнц")) else ("forest" if any(w in t for w in ("лес", "медвед", "волк", "зме", "тайг", "природ", "гор")) else ("kitchen" if is_cook else ("workshop" if is_explain else "city")))
     act = "wild_beast" if any(w in t for w in ("медвед", "волк", "звер", "зме", "хищн", "акул")) else ("take_products" if is_cook else ("device_blueprint" if is_explain else ""))
-    ht = "none" if (is_food_or_thing and not has_person) else "guy"
-    res = {"title": clean.upper()[:24], "scenes": [
-        {"label": "ОЦЕНКА СИТУАЦИИ", "place": pl, "view": "side", "cam": "zoom_in", "hero_type": ht, "pose": "stand", "action": act, "mood": "scared",
-         "text": f"Разбираем реальные действия в ситуации «{clean[:55]}»: в первые секунды важно оценить окружение и не делать резких необдуманных движений."},
-        {"label": "ГЛАВНЫЕ ЗАПРЕТЫ", "place": pl, "view": "top_down", "cam": "pan_right", "hero_type": "none", "pose": "stand", "action": "", "mood": "calm",
-         "text": "Главное правило безопасности — исключить панику, не поворачиваться спиной к источнику угрозы и контролировать дистанцию."},
-        {"label": "ПРАВИЛЬНЫЙ АЛГОРИТМ", "place": pl, "view": "side", "cam": "follow_hero", "hero_type": "girl" if ht != "none" else "none", "pose": "run" if ht != "none" else "stand", "action": "wall_cover" if ht != "none" else act, "mood": "calm",
-         "text": "Последовательно переходим в безопасную зону, используя особенности рельефа и подручные средства защиты."},
-        {"label": "СВЯЗЬ И ПОМОЩЬ 112", "place": pl, "view": "closeup", "cam": "zoom_out", "hero_type": "rescuer" if ht != "none" else "none", "pose": "stand", "action": "phone_112" if ht != "none" else "", "mood": "happy",
-         "text": "При первой возможности выходим на связь со спасателями по номеру сто двенадцать и передаём точные координаты!"}
-    ]}
+    ht = "none" if (is_cook and not has_person) else "guy"
+
+    if is_survival:
+        # Очищаем начало от "что делать если" / "как выжить", чтобы фраза "Представь, что..." звучала естественно
+        sit = re.sub(r"^(?:что\s+делать[,\s]+если|как\s+(?:мне\s+|нам\s+)?(?:выжить|спастись)(?:\s+если|\s+при)?)\s*", "", clean, flags=re.I).strip() or clean
+        res = {"title": clean.upper()[:24], "scenes": [
+            {"label": "СИТУАЦИЯ", "place": pl, "view": "side", "cam": "zoom_in", "hero_type": ht, "pose": "stand", "action": act, "mood": "scared",
+             "text": f"Представь, что {sit}! Сердце бьётся быстрее, но твоя главная задача сейчас — не поддаться панике."},
+            {"label": "ЧЕГО ДЕЛАТЬ НЕЛЬЗЯ", "place": pl, "view": "top_down", "cam": "pan_right", "hero_type": "none", "pose": "stand", "action": "", "mood": "calm",
+             "text": "Ни в коем случае не беги сломя голову и не поворачивайся к опасности спиной — резкие движения только провоцируют угрозу."},
+            {"label": "ПРАВИЛЬНЫЙ ШАГ", "place": pl, "view": "side", "cam": "follow_hero", "hero_type": "girl" if ht != "none" else "none", "pose": "run" if ht != "none" else "stand", "action": "wall_cover" if ht != "none" else act, "mood": "smart",
+             "text": "Медленно и спокойно отступай в безопасное укрытие, контролируя всё вокруг и используя рельеф местности."},
+            {"label": "ВЫЗОВ ПОМОЩИ 112", "place": pl, "view": "closeup", "cam": "zoom_out", "hero_type": "rescuer" if ht != "none" else "none", "pose": "stand", "action": "phone_112" if ht != "none" else "", "mood": "happy",
+             "text": "Как только окажешься в безопасности, набери сто двенадцать и сообщи спасателям, где ты находишься!"}
+        ]}
+    else:
+        res = {"title": clean.upper()[:24], "scenes": [
+            {"label": "ПРОСТЫМИ СЛОВАМИ", "place": pl, "view": "side", "cam": "zoom_in", "hero_type": ht, "pose": "stand", "action": act, "mood": "smart",
+             "text": f"Давай просто и понятно разберёмся, что такое «{clean[:55]}» и как всё устроено на самом деле."},
+            {"label": "КАК ЭТО УСТРОЕНО", "place": pl, "view": "top_down", "cam": "pan_right", "hero_type": "none", "pose": "stand", "action": act, "mood": "smart",
+             "text": "Если заглянуть внутрь, видно, как главные детали связаны между собой и работают как единый слаженный механизм."},
+            {"label": "ГЛАВНЫЙ СЕКРЕТ", "place": pl, "view": "closeup", "cam": "zoom_out", "hero_type": ht, "pose": "stand", "action": act, "mood": "happy",
+             "text": f"Вот так просто и логично работает «{clean[:40]}» — теперь ты знаешь об этом самое главное!"}
+        ]}
     _save_kb(key, res)
     return res
 
@@ -251,7 +264,12 @@ def hero(hero_type, mood, mouth, blink, pose="stand", step=0):
         else:
             box(d.ellipse, (x - 27, 145 + dy, x + 27, 203 + dy), "white", width=4 * S)
             box(d.ellipse, (x - 9, 167 + dy, x + 9, 185 + dy), K)
-    tilt = {"scared": 16, "happy": -5, "calm": 0}.get(mood, 0)
+    if mood == "smart":
+        # Умный вид: стильные очки рассказчика
+        for gx in (132, 228):
+            d.rounded_rectangle(((gx - 34) * S, (140 + dy) * S, (gx + 34) * S, (206 + dy) * S), 10 * S, outline=K, width=5 * S)
+        d.line((166 * S, (170 + dy) * S, 194 * S, (170 + dy) * S), fill=K, width=5 * S)
+    tilt = {"scared": 16, "happy": -5, "calm": 0, "smart": -3}.get(mood, 0)
     for x, s in ((132, 1), (228, -1)):
         d.line(((x - 25) * S, (132 + dy + tilt * s / 2) * S, (x + 25) * S, (132 + dy - tilt * s / 2) * S), fill=K, width=7 * S)
     if mouth: box(d.ellipse, (158, 222 + dy, 202, 222 + dy + 14 * mouth), (110, 30, 40), width=4 * S)
@@ -455,7 +473,7 @@ def encode(data, scenes, wav, out, on_step=None, ctrl=None):
         if on_step: on_step(i + 1, tot_s, "Арт", f"Сцена {i + 1}/{tot_s}: {s.get('label', '')}")
         place = s.get("place", "city")
         view = s.get("view", "side")
-        mood = s.get("mood", "calm")
+        mood = s.get("mood") if s.get("mood") in ("calm", "scared", "happy", "smart") else "smart"
         pose = s.get("pose", "stand")
         h_type = s.get("hero_type", "guy" if s.get("show_hero", True) else "none")
         cam = s.get("cam", "zoom_in")
