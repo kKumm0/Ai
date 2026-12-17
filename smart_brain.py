@@ -31,81 +31,86 @@ def build_universal_scenario(topic_text, prev_data=None, is_edit=False, status_c
         return db[key]
 
     if status_cb:
-        status_cb("🧠 Рассуждаю над темой: определяю объекты, среду, запреты и действия...")
+        status_cb("🧠 Анализирую объект: определяю еду/вещь/среду, локации и ракурс сверху...")
 
-    has_person_word = any(w in t for w in ("человек", "повар", "герой", "парень", "девушка", "мужчина", "женщина", "мальчик", "девочка", "персонаж"))
-    is_recipe_q = any(w in t for w in ("рецепт", "готовить", "приготовить", "сварить", "пожарить", "испечь", "нарезать", "блендер", "кухн", "еда", "напиток", "сок", "суп", "салат"))
+    has_person_word = any(w in t for w in ("человек", "повар", "герой", "парень", "девушка", "мужчина", "женщина", "мальчик", "девочка", "персонаж", "люди"))
+    food_words = ("рецепт", "готовить", "приготовить", "сварить", "пожарить", "испечь", "нарезать", "блендер", "кухн", "еда", "бургер", "гамбургер", "чизбургер", "пицц", "суши", "ролл", "шаурм", "хотдог", "торт", "пирог", "паст", "макарон", "борщ", "суп", "салат", "омлет", "яичниц", "блин", "оладь", "котлет", "стейк", "мяс", "рыб", "куриц", "картоф", "плов", "каш", "сэндвич", "бутерброд", "лимонад", "коктейль", "смузи", "кофе", "чай", "десерт", "морожен")
+    thing_words = ("как устроен", "как работает", "вещь", "предмет", "устройств", "механизм", "двигатель", "телефон", "компьютер", "часы", "машин", "самолёт", "самолет", "ракет", "велосипед", "инструмент", "лампа", "батарейк")
+    is_food = any(w in t for w in food_words)
+    is_thing = any(w in t for w in thing_words)
 
     sys_prompt = (
-        "Ты главный режиссёр и аналитик обучающих 2D-анимаций. Твоя задача — сначала глубоко продумать суть запроса пользователя, "
-        "как это выглядит в реальности, какие там есть объекты и как нужно действовать.\n"
+        "Ты главный режиссёр и визуальный аналитик 2D-анимаций. Сначала определи, что такое объект пользователя: ЕДА, ВЕЩЬ/МЕХАНИЗМ или СИТУАЦИЯ С ЛЮДЬМИ.\n"
         "ЖЕЛЕЗНЫЕ ПРАВИЛА:\n"
-        "1. ПОКАЗЫВАТЬ, А НЕ ПРОСТО РАССКАЗЫВАТЬ: в каждой сцене должно происходить конкретное физическое действие (перебежка из комнаты в безопасную зону, нарезка ножом на доске, закладка продуктов в блендер, укрытие за стеной).\n"
-        "2. ЧЕЛОВЕК В КАДРЕ ('show_hero'): если тема про готовку/рецепт и пользователь НЕ просил человека — ставь 'show_hero': false (показываем крупным планом продукты, доску, нож, блендер, плиту). Если тема про выживание/действия людей или упомянут человек — ставь 'show_hero': true.\n"
-        "3. РЕАЛЬНЫЕ ПРАВИЛА И ЗАПРЕТЫ: если тема про опасность/ЧС — обязательно укажи, чего ДЕЛАТЬ НЕЛЬЗЯ (нельзя бежать в панике, нельзя сбиваться в толпу/группу, нельзя подниматься на верхние этажи или заходить в лифт) и что делать нужно (правило двух стен, укрытие, 112).\n"
-        "4. Для каждой сцены строго выбери параметры анимации:\n"
-        "   - 'place': 'city' | 'room_to_corridor' | 'kitchen' | 'forest' | 'shelter'\n"
-        "   - 'cam': 'zoom_in' | 'zoom_out' | 'pan_right'\n"
-        "   - 'show_hero': true | false\n"
-        "   - 'pose': 'stand' | 'run' | 'duck'\n"
-        "   - 'action': 'threat_sky' | 'wall_cover' | 'phone_112' | 'take_products' | 'chop_board' | 'blender_mix' | 'pan_cook' | ''\n"
-        "   - 'mood': 'scared' | 'calm' | 'happy'\n"
+        "1. ЛОКАЦИИ ДОЛЖНЫ МЕНЯТЬСЯ по ходу сюжета ('kitchen', 'table_top', 'city', 'room_to_corridor', 'shelter', 'forest', 'workshop').\n"
+        "2. РАКУРС ('view'): используй 'top_down' (вид строго сверху на стол, доску, сборку или схему), когда нужно показать, как вещь/блюдо выглядит сверху или как уложены слои! В остальных сценах ставь 'side' или 'closeup'.\n"
+        "3. ЧЕЛОВЕК ('hero_type'): для ЕДЫ и ВЕЩЕЙ ставь 'none' (без человека, если пользователь сам не написал про человека!). Для ситуаций с людьми чередуй 'guy', 'girl', 'rescuer' — не ставь одного и того же везде.\n"
+        "4. КОНКРЕТИКА: в еде называй реальные граммовки, ингредиенты и сборку слоёв (например для бургера: булочка бриошь, котлета из говядины 180г, чеддер, томаты, салат, соус). В опасных ситуациях — реальные запреты и действия.\n"
+        "5. 'action' выбирай строго под сцену: 'burger_build' | 'chop_board' | 'blender_mix' | 'pan_cook' | 'take_products' | 'device_blueprint' | 'threat_sky' | 'wall_cover' | 'phone_112' | ''.\n"
         "Верни СТРОГО JSON без markdown:\n"
-        "{\"title\":\"ДО 3 СЛОВ\",\"scenes\":[{\"label\":\"ШАГ 1\",\"place\":\"room_to_corridor\",\"cam\":\"zoom_in\",\"show_hero\":true,\"pose\":\"run\",\"action\":\"wall_cover\",\"mood\":\"scared\",\"text\":\"...\"}]}"
+        "{\"title\":\"ДО 3 СЛОВ\",\"scenes\":[{\"label\":\"ШАГ 1\",\"place\":\"table_top\",\"view\":\"top_down\",\"cam\":\"zoom_in\",\"hero_type\":\"none\",\"pose\":\"stand\",\"action\":\"chop_board\",\"mood\":\"calm\",\"text\":\"...\"}]}"
     )
 
     try:
         r = requests.post(
             "https://pollinations.ai",
-            json={"model": "openai", "temperature": 0.55, "messages": [{"role": "system", "content": sys_prompt}, {"role": "user", "content": f"Проанализируй тему и создай пошаговую анимацию (6–8 сцен): {topic_text}"}]},
-            timeout=30
+            json={"model": "openai", "temperature": 0.55, "messages": [{"role": "system", "content": sys_prompt}, {"role": "user", "content": f"Проанализируй и сделай 6-8 сцен со сменой локаций и видом сверху где нужно: {topic_text}"}]},
+            timeout=35
         )
         if r.status_code == 200:
             raw = r.json()["choices"][0]["message"]["content"].strip()
             data = json.loads(raw[raw.find("{"):raw.rfind("}") + 1])
             if isinstance(data.get("scenes"), list) and len(data["scenes"]) >= 4:
-                if is_recipe_q and not has_person_word:
-                    for sc in data["scenes"]:
-                        sc["show_hero"] = False
+                if (is_food or is_thing) and not has_person_word:
+                    for sc in data["scenes"]: sc["hero_type"] = "none"
                 _save_kb(key, data)
                 return data
     except Exception:
         pass
 
-    # Умный автономный синтезатор (если внешний шлюз недоступен) — без зашитых примеров
-    is_danger = any(w in t for w in ("выжить", "спастись", "опасн", "атак", "тревог", "пожар", "ток", "лёд", "лед", "укус", "гроз", "землетряс", "авар", "дтп", "чс", "бпла", "взрыв"))
-    show_h = has_person_word or (not is_recipe_q)
-
-    if is_danger:
-        res = {"title": clean.upper()[:24], "scenes": [
-            {"label": "ОБНАРУЖЕНИЕ УГРОЗЫ", "place": "city", "cam": "zoom_in", "show_hero": True, "pose": "stand", "action": "threat_sky", "mood": "scared",
-             "text": f"Возникла критическая ситуация: {clean}. В первые секунды главное — не впадать в ступор и оценить направление угрозы."},
-            {"label": "ЗАПРЕТЫ · ЧЕГО НЕ ДЕЛАТЬ", "place": "city", "cam": "pan_right", "show_hero": True, "pose": "duck", "action": "wall_cover", "mood": "scared",
-             "text": "Категорически нельзя бежать в панике по открытому месту, собираться в большую группу людей или подниматься на верхние этажи зданий!"},
-            {"label": "ПЕРЕХОД В УКРЫТИЕ", "place": "room_to_corridor", "cam": "zoom_in", "show_hero": True, "pose": "run", "action": "wall_cover", "mood": "calm",
-             "text": "Быстро перебегаем из комнаты с окнами во внутренний коридор или ванную, используя правило двух капитальных стен, и пригибаемся."},
-            {"label": "ВЫЗОВ ПОМОЩИ 112", "place": "shelter", "cam": "zoom_out", "show_hero": True, "pose": "stand", "action": "phone_112", "mood": "happy",
-             "text": "Не пользуемся лифтом и не трогаем подозрительные предметы. Набираем сто двенадцать и сообщаем точные координаты спасателям!"}
+    # Умный автономный синтезатор со сменой локаций, видом сверху и разными персонажами
+    if "бургер" in t or "гамбургер" in t or "чизбургер" in t:
+        res = {"title": "СОЧНЫЙ БУРГЕР", "scenes": [
+            {"label": "ИНГРЕДИЕНТЫ · ВИД СВЕРХУ", "place": "table_top", "view": "top_down", "cam": "zoom_in", "hero_type": "none", "pose": "stand", "action": "take_products", "mood": "happy",
+             "text": "Смотрим сверху на стол: берём булочку бриошь, сто восемьдесят граммов говяжьего фарша, ломтик сыра чеддер, томат, лист салата и соус."},
+            {"label": "НАРЕЗКА ОВОЩЕЙ", "place": "table_top", "view": "top_down", "cam": "zoom_in", "hero_type": "none", "pose": "stand", "action": "chop_board", "mood": "calm",
+             "text": "На разделочной доске нарезаем спелый томат кружочками по пять миллиметров и свежий красный лук тонкими кольцами."},
+            {"label": "ЖАРКА КОТЛЕТЫ", "place": "kitchen", "view": "side", "cam": "pan_right", "hero_type": "none", "pose": "stand", "action": "pan_cook", "mood": "calm",
+             "text": "Обжариваем говяжью котлету на раскалённой сковороде по три минуты с каждой стороны, а в конце кладём сверху сыр, чтобы он расплавился."},
+            {"label": "СБОРКА БУРГЕРА", "place": "kitchen", "view": "closeup", "cam": "zoom_in", "hero_type": "none", "pose": "stand", "action": "burger_build", "mood": "happy",
+             "text": "Собираем слои: поджаренная нижняя булочка, фирменный соус, хрустящий салат, сочная котлета с расплавленным сыром, томат и верхняя булочка с кунжутом!"}
         ]}
-    elif is_recipe_q:
+    elif is_food:
+        h_t = "guy" if has_person_word else "none"
         res = {"title": clean.upper()[:24], "scenes": [
-            {"label": "ПОДГОТОВКА ПРОДУКТОВ", "place": "kitchen", "cam": "zoom_in", "show_hero": show_h, "pose": "stand", "action": "take_products", "mood": "happy",
-             "text": f"Достаём свежие продукты в точных пропорциях, чтобы приготовить {clean} с идеальным балансом вкуса."},
-            {"label": "НАРЕЗКА НА ДОСКЕ", "place": "kitchen", "cam": "zoom_in", "show_hero": show_h, "pose": "stand", "action": "chop_board", "mood": "calm",
-             "text": "Выкладываем ингредиенты на разделочную доску и аккуратно нарезаем ровными кусочками одинакового размера."},
-            {"label": "СМЕШИВАНИЕ В БЛЕНДЕРЕ", "place": "kitchen", "cam": "pan_right", "show_hero": show_h, "pose": "stand", "action": "blender_mix", "mood": "calm",
-             "text": "Загружаем подготовленные части в чашу блендера, добавляем жидкость и специи, затем измельчаем до однородной текстуры."},
-            {"label": "ГОТОВКА И ПОДАЧА", "place": "kitchen", "cam": "zoom_out", "show_hero": show_h, "pose": "stand", "action": "pan_cook", "mood": "happy",
-             "text": f"Доводим блюдо ({clean}) до готовности при нужной температуре и сразу подаём к столу!"}
+            {"label": "ПРОДУКТЫ · ВИД СВЕРХУ", "place": "table_top", "view": "top_down", "cam": "zoom_in", "hero_type": h_t, "pose": "stand", "action": "take_products", "mood": "happy",
+             "text": f"Смотрим сверху на рабочую поверхность: подготавливаем свежие ингредиенты с точными пропорциями для блюда «{clean}»."},
+            {"label": "НАРЕЗКА НА ДОСКЕ", "place": "table_top", "view": "top_down", "cam": "zoom_in", "hero_type": h_t, "pose": "stand", "action": "chop_board", "mood": "calm",
+             "text": "На разделочной доске нарезаем компоненты аккуратными равными кусочками, чтобы вкус раскрылся равномерно."},
+            {"label": "СМЕШИВАНИЕ", "place": "kitchen", "view": "side", "cam": "pan_right", "hero_type": h_t, "pose": "stand", "action": "blender_mix", "mood": "calm",
+             "text": "Переносим подготовленные части в кухонную чашу и соединяем со специями до нужной консистенции."},
+            {"label": "ГОТОВКА И ПОДАЧА", "place": "kitchen", "view": "closeup", "cam": "zoom_out", "hero_type": h_t, "pose": "stand", "action": "pan_cook", "mood": "happy",
+             "text": f"Доводим «{clean}» до готовности при нужной температуре и сразу подаём к столу!"}
+        ]}
+    elif is_thing:
+        res = {"title": clean.upper()[:24], "scenes": [
+            {"label": "ОБЩИЙ ВИД УСТРОЙСТВА", "place": "workshop", "view": "side", "cam": "zoom_in", "hero_type": "none", "pose": "stand", "action": "device_blueprint", "mood": "calm",
+             "text": f"Разбираем, как устроен и работает предмет «{clean}»: начнём с его внешнего корпуса и главных узлов."},
+            {"label": "СХЕМА · ВИД СВЕРХУ", "place": "table_top", "view": "top_down", "cam": "zoom_in", "hero_type": "none", "pose": "stand", "action": "device_blueprint", "mood": "calm",
+             "text": "Посмотрим сверху на внутреннюю компоновку: здесь видно, как детали соединяются и передают энергию друг другу."},
+            {"label": "ПРИНЦИП РАБОТЫ", "place": "workshop", "view": "closeup", "cam": "pan_right", "hero_type": "none", "pose": "stand", "action": "device_blueprint", "mood": "happy",
+             "text": f"Именно слаженное взаимодействие этих элементов заставляет «{clean}» работать точно и надёжно!"}
         ]}
     else:
         res = {"title": clean.upper()[:24], "scenes": [
-            {"label": "СУТЬ ПРОЦЕССА", "place": "city", "cam": "zoom_in", "show_hero": show_h, "pose": "stand", "action": "", "mood": "happy",
-             "text": f"Разбираем на наглядном действии, как устроено и работает то, о чём вы спросили: {clean[:55]}."},
-            {"label": "ПОШАГОВОЕ ДЕЙСТВИЕ", "place": "room_to_corridor", "cam": "pan_right", "show_hero": show_h, "pose": "run", "action": "", "mood": "calm",
-             "text": "Каждый этап запускает следующий в чёткой последовательности, где любая мелкая деталь влияет на общий результат."},
-            {"label": "ИТОГОВЫЙ РЕЗУЛЬТАТ", "place": "city", "cam": "zoom_out", "show_hero": show_h, "pose": "stand", "action": "", "mood": "happy",
-             "text": f"Именно такое последовательное действие приносит точный результат в теме «{clean[:40]}»!"}
+            {"label": "ОЦЕНКА ОБСТАНОВКИ", "place": "city", "view": "side", "cam": "zoom_in", "hero_type": "guy", "pose": "stand", "action": "threat_sky", "mood": "scared",
+             "text": f"Разбираем реальную ситуацию «{clean}»: в первые секунды важно оценить обстановку и не поддаваться панике."},
+            {"label": "ЗАПРЕТЫ · ЧЕГО НЕ ДЕЛАТЬ", "place": "city", "view": "top_down", "cam": "pan_right", "hero_type": "girl", "pose": "duck", "action": "wall_cover", "mood": "scared",
+             "text": "Нельзя бежать в толпе по открытому пространству или подниматься на верхние этажи — это главная ошибка!"},
+            {"label": "ПЕРЕХОД В БЕЗОПАСНУЮ ЗОНУ", "place": "room_to_corridor", "view": "side", "cam": "zoom_in", "hero_type": "guy", "pose": "run", "action": "wall_cover", "mood": "calm",
+             "text": "Перебегаем из комнаты с окнами во внутренний коридор за две капитальные стены и пригибаемся."},
+            {"label": "ПОМОЩЬ СПАСАТЕЛЕЙ 112", "place": "shelter", "view": "closeup", "cam": "zoom_out", "hero_type": "rescuer", "pose": "stand", "action": "phone_112", "mood": "happy",
+             "text": "Набираем номер сто двенадцать, сообщаем точные ориентиры и ждём прибытия специалистов!"}
         ]}
     _save_kb(key, res)
     return res
