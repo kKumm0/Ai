@@ -258,7 +258,7 @@ def hero(hero_type, mood, mouth, blink, pose="stand", step=0, ptr_phase=0):
     box(d.rectangle, (192 + leg_off, 400 + dy // 2, 232 + leg_off, 490), st["pants"])
     box(d.ellipse, (112 - leg_off, 470, 174 - leg_off, 505), (40, 40, 48))
     box(d.ellipse, (188 + leg_off, 470, 250 + leg_off, 505), (40, 40, 48))
-    box(d.rounded_rectangle, (88, 255 + dy, 272, 445 + dy // 2), 45 * S, st["shirt"])
+    box(d.rounded_rectangle, (88, 255 + dy, 272, 445 + dy // 2), st["shirt"], radius=45 * S)
     if hero_type == "guy":
         d.line((152 * S, (275 + dy) * S, 152 * S, (345 + dy) * S), fill="white", width=5 * S)
         d.line((208 * S, (275 + dy) * S, 208 * S, (345 + dy) * S), fill="white", width=5 * S)
@@ -585,11 +585,30 @@ def start_telegram_bot():
                     def worker():
                         with GEN_LOCK:
                             vf = None; ts = time.monotonic()
-                            st_d = {"h": "📋 Составляю план...", "d": "Анализирую запрос...", "r": 30, "done": False, "last": ""}
+                            st_d = {"stage": "План", "c": 0, "tot": 1, "d": "Анализирую запрос...", "r": 30, "done": False, "last": "", "plan_ok": False, "draw_ok": False, "voice_ok": False}
+                            def build_tree():
+                                lines = []
+                                if st_d["plan_ok"]:
+                                    lines.append("✅ <b>1. План готов</b>")
+                                    lines.append("⬇️")
+                                    if st_d["draw_ok"]:
+                                        lines.append(f"✅ <b>2. Сцены нарисованы ({st_d['tot']}/{st_d['tot']})</b>")
+                                        lines.append("⬇️")
+                                        if st_d["voice_ok"]:
+                                            lines.append(f"✅ <b>3. Все сцены озвучены ({st_d['tot']}/{st_d['tot']})</b>")
+                                            lines.append("⬇️")
+                                            lines.append("🎬 <b>4. Склеиваю кадры и выдаю видео...</b>")
+                                        else:
+                                            lines.append(f"🎙 <b>3. Озвучиваю сцены ({st_d['c']}/{st_d['tot']})...</b>")
+                                    else:
+                                        lines.append(f"🎨 <b>2. Рисую сцены ({st_d['c']}/{st_d['tot']})...</b>")
+                                else:
+                                    lines.append("📋 <b>1. Составляю план...</b>")
+                                return "\n".join(lines)
                             def push():
                                 if st_d["done"] or sess["ctrl"]["paused"]: return
                                 el = int(time.monotonic() - ts); rem = max(0, st_d["r"])
-                                txt = f"{st_d['h']}\n⏱ Прошло: {el // 60} мин {el % 60} сек | ⏳ Осталось: ~{rem // 60} мин {rem % 60} сек\n\n<i>{html.escape(st_d['d'])}</i>"
+                                txt = f"{build_tree()}\n\n⏱ Прошло: {el // 60} мин {el % 60} сек | ⏳ Осталось: ~{rem // 60} мин {rem % 60} сек\n<i>{html.escape(st_d['d'])}</i>"
                                 if txt != st_d["last"]:
                                     st_d["last"] = txt
                                     try: bot.edit_message_text(txt, cid, st_msg.message_id, parse_mode="HTML")
@@ -601,8 +620,17 @@ def start_telegram_bot():
                                     push()
                             threading.Thread(target=tick, daemon=True).start()
                             def on_s(c, tot, lbl, det):
-                                st_d["h"] = "📋 Составляю план..." if lbl == "План" else (f"🎨 Рисую сцену {c}/{tot}..." if lbl == "Рисование" else (f"🎙 Озвучиваю сцену {c}/{tot}..." if lbl == "Озвучка" else "🎬 Финальная сборка..."))
-                                st_d["r"] = max(5, (tot - c + 1) * 3); st_d["d"] = det; push()
+                                st_d["stage"], st_d["c"], st_d["tot"], st_d["d"] = lbl, c, tot, det
+                                if lbl == "План" and c >= 1: st_d["plan_ok"] = True
+                                elif lbl == "Рисование":
+                                    st_d["plan_ok"] = True
+                                    if c >= tot: st_d["draw_ok"] = True
+                                elif lbl == "Озвучка":
+                                    st_d["plan_ok"] = st_d["draw_ok"] = True
+                                    if c >= tot: st_d["voice_ok"] = True
+                                elif lbl == "Сборка":
+                                    st_d["plan_ok"] = st_d["draw_ok"] = st_d["voice_ok"] = True
+                                st_d["r"] = max(4, (tot - c + 1) * 3); push()
                             try:
                                 vf, sess["data"], dur = run_pipeline(pt, cid, sess["data"], is_edit, on_s, sess["ctrl"])
                                 st_d["done"] = True; el = int(time.monotonic() - ts)
